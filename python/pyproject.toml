@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "composite-studio"
+version = "0.1.0"
+description = "Composite laminate and sandwich design app with a Formula Student monocoque suite"
+license = "MIT"
+requires-python = ">=3.10"
+dependencies = [
+    "PySide6>=6.7",
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "plotly>=5.20",
+    "markdown>=3.5",
+    "matplotlib>=3.8",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pyinstaller>=6.5"]
+
+[project.gui-scripts]
+composite-studio = "compstudio.ui.app:main"
+
+[tool.setuptools.packages.find]
+include = ["compstudio*"]
+
+[tool.setuptools.package-data]
+compstudio = ["wiki/*.md", "assets/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

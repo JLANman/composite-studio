@@ -1,0 +1,37 @@
+node_modules/
+dist/
+release/
+*.log
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+python/tests/_smoke_appdata/
+
+
+# ---- team project files and test data (projects, old formats, linked media)
+*.pfoerd
+*.csproj.json
+*.pfoerd.tmp
+_old_csproj_json/
+_media/
+*.mp4
+*.mov
+*.MOV
+*.avi
+
+# ---- internal working notes
+SESSION-NOTES-*.md
+
+# ---- local tool and editor settings
+.claude/
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# ---- Python build output
+build/
+*.egg-info/
+*.spec

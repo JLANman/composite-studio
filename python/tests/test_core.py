@@ -1,0 +1,824 @@
+"""Solver tests: closed-form checks for CLT, failure criteria, Ritz plate, sandwich, FS, monocoque and test correlation."""
+import math
+
+import numpy as np
+import pytest
+
+from compstudio import project as prj
+from compstudio.core import materials as M
+from compstudio.core.clt import Lamina, LoadCase, build_laminate, classify, eng_constants, parse_layup, ply_to_lamina, solve_response, to_layup_code
+from compstudio.core.failure import (CRITERIA, effort, failure_envelope, first_ply_failure, laminate_failure_body, laminate_sf_directions,
+                                     ply_failure_body, progressive_failure, strength_ratio, MODES)
+from compstudio.core.fs import DEFAULT_ZONES, baseline_3pt, evaluate_zone, tube_props
+from compstudio.core.micromechanics import coupon_check, micromechanics, ply_thickness
+from compstudio.core.monocoque import analyse, default_monocoque, wall_from_props, open_section_props, closed_section_props
+from compstudio.core.plate import PlateInput, plate_buckling, plate_deflection, plate_vibration, section_from_laminate, ss_buckling_nx, ss_frequency
+from compstudio.core.sandwich import SandwichInput, sandwich_beam, sandwich_props, sandwich_section, two_span
+from compstudio.core.structures import bolted_joint, bonded_joint, carpet, open_hole_kt, tube_analysis
+from compstudio.core import testdata as td
+
+ISO = Lamina("al", "iso", False, 70000, 70000, 70000 / 2.6, 0.3, 70000 / 2.6, 70000 / 2.6, 0.5, 2.7, 300, 300, 300, 300, 170, 170, 23e-6, 23e-6)
+CFRP = ply_to_lamina(M.BUILTIN_PLIES[0])
+TWILL = ply_to_lamina(M.BUILTIN_PLIES[2])
+
+
+def near(a, b, rel=1e-6):
+    assert abs(a - b) / max(abs(b), 1e-30) < rel, (a, b)
+
+
+# ---------------- layup codes ----------------
+def test_layup_codes():
+    assert parse_layup("[0/±45/90]s") == [0, 45, -45, 90, 90, -45, 45, 0]
+    assert parse_layup("[0_2/90]") == [0, 0, 90]
+    assert parse_layup("[(0/90)2/45]s") == [0, 90, 0, 90, 45, 45, 90, 0, 90, 0]
+    assert parse_layup("[45/-45]3") == [45, -45] * 3
+    assert parse_layup("[0/45/90*]s") == [0, 45, 90, 45, 0]
+    a = [0, 45, -45, 90, 90, -45, 45, 0]
+    assert parse_layup(to_layup_code(a)) == a
+
+
+# ---------------- CLT ----------------
+def test_isotropic_laminate():
+    L = build_laminate([(ISO, a) for a in (0, 30, 60, 90)])
+    e = eng_constants(L)
+    near(e["Ex"], 70000); near(e["nuxy"], 0.3)
+    near(L.D[0, 0], 70000 * 2 ** 3 / (12 * (1 - 0.09)))
+    near(e["cteX"], 23e-6)
+    assert np.abs(L.B).max() < 1e-6
+
+
+def test_quasi_isotropic():
+    L = build_laminate([(CFRP, a) for a in parse_layup("[0/45/-45/90]s")])
+    c = classify(L)
+    assert c["quasi_isotropic"] and c["symmetric"] and c["balanced"]
+    e = eng_constants(L)
+    near(e["Ex"], e["Ey"], 1e-9)
+
+
+def test_unsymmetric_B():
+    L1 = build_laminate([(CFRP, 0), (CFRP, 90)])
+    L2 = build_laminate([(CFRP, 90), (CFRP, 0)])
+    assert abs(L1.B[0, 0]) > 1
+    near(L1.B[0, 0], -L2.B[0, 0])
+
+
+def test_uniaxial_stress():
+    L = build_laminate([(CFRP, 0), (CFRP, 0)])
+    r = solve_response(L, LoadCase(N=(100, 0, 0)))
+    near(r.plies[0].stress12[1, 0], 100 / L.h, 1e-9)
+
+
+# ---------------- failure ----------------
+@pytest.mark.parametrize("crit", [c for c, _ in CRITERIA])
+def test_criteria_at_Xt_and_S(crit):
+    sf, mode = strength_ratio(crit, np.array([CFRP.Xt, 0, 0]), np.zeros(3), CFRP)
+    near(float(sf), 1, 1e-6)
+    assert MODES[int(mode)] == "FT" or crit in ("tsaiHill", "tsaiWu")
+    near(float(strength_ratio(crit, np.array([0, 0, CFRP.S12]), None, CFRP)[0]), 1, 1e-6)
+
+
+def test_tsai_wu_Yc():
+    near(float(effort("tsaiWu", np.array([0, -CFRP.Yc, 0]), CFRP)[0]), 1, 1e-9)
+
+
+def test_bisection_matches_homogeneous_fast_path():
+    s = np.array([800.0, 20.0, 30.0])
+    tiny = np.array([0.0, 0.0, 1e-300])
+    for c in ("maxStress", "tsaiHill", "puck"):
+        fast = float(strength_ratio(c, s, None, CFRP)[0])
+        slow = float(strength_ratio(c, s, tiny, CFRP)[0])
+        near(fast, slow, 1e-6)
+
+
+def test_fpf_and_progressive():
+    layers = [(CFRP, a) for a in parse_layup("[0/45/-45/90]s")]
+    L = build_laminate(layers)
+    f = first_ply_failure(L, LoadCase(N=(1, 0, 0)), "tsaiWu")
+    assert f.governing.angle == 90
+    pf = progressive_failure(layers, LoadCase(N=(1, 0, 0)), "maxStress")
+    assert pf.ultimate > pf.first_ply
+
+
+def test_vectorised_directions_match_fpf():
+    L = build_laminate([(CFRP, a) for a in parse_layup("[0/±45/90]s")])
+    dirs = np.array([[1, 0, 0, 0, 0, 0], [0.3, -1, 0.5, 0, 0, 0], [0, 0, 0, 1, 0.2, 0]], float)
+    sf, _ply, _m = laminate_sf_directions(L, dirs, "hashin")
+    for k, d in enumerate(dirs):
+        ref = first_ply_failure(L, LoadCase(N=tuple(d[:3]), M=tuple(d[3:])), "hashin", residual_as_prestress=False).SF
+        near(sf[k], ref, 1e-6)
+
+
+def test_failure_bodies():
+    X, Y, Z, mode = ply_failure_body(CFRP, "maxStress", n_theta=25, n_phi=49)
+    assert X.shape == (25, 49)
+    assert np.nanmax(X) == pytest.approx(CFRP.Xt, rel=0.05)
+    assert np.nanmin(X) == pytest.approx(-CFRP.Xc, rel=0.05)
+    L = build_laminate([(CFRP, a) for a in parse_layup("[0/±45/90]s")])
+    bx, by, bz, ply, m = laminate_failure_body(L, (0, 1, 2), "tsaiWu", n_theta=13, n_phi=25)
+    assert np.isfinite(bx).all() and bx.max() > 0 > bx.min()
+    x, y, _p, _m = failure_envelope(L, 0, 1, "tsaiWu", n=36)
+    assert np.nanmax(x) > 0
+
+
+# ---------------- plate ----------------
+AL4 = build_laminate([(ISO.copy(t=1), 0)] * 4)
+SEC = section_from_laminate(AL4)
+
+
+def test_plate_buckling_ss():
+    r = plate_buckling(PlateInput(400, 300, ["S"] * 4, SEC, "original", 7), [-1, 0, 0])
+    ex = ss_buckling_nx(AL4.D, 400, 300)
+    assert abs(r.SF - ex) / ex < 0.02
+
+
+def test_plate_frequency_ss():
+    r = plate_vibration(PlateInput(400, 300, ["S"] * 4, SEC, "original", 6))
+    ex = ss_frequency(AL4.D, 400, 300, AL4.I0)
+    assert abs(r.modes[0]["f"] - ex) / ex < 0.02
+
+
+def test_plate_deflection_ss():
+    r = plate_deflection(PlateInput(300, 300, ["S"] * 4, SEC, "original", 7), q=0.01)
+    ex = 0.00406 * 0.01 * 300 ** 4 / AL4.D[0, 0]
+    assert abs(abs(r.w_max) - ex) / ex < 0.02
+
+
+def test_plate_clamped_stiffer():
+    ss = plate_buckling(PlateInput(400, 300, ["S"] * 4, SEC, "original", 6), [-1, 0, 0])
+    cc = plate_buckling(PlateInput(400, 300, ["C"] * 4, SEC, "original", 6), [-1, 0, 0])
+    assert cc.SF > 1.5 * ss.SF
+
+
+# ---------------- sandwich ----------------
+FACE = [(TWILL, 0), (TWILL, 90)]
+SW = SandwichInput(FACE, FACE[::-1], M.BUILTIN_CORES[0], 20, "x")
+SP = sandwich_props(SW)
+
+
+def test_sandwich_D():
+    approx = SP.E1x * SP.t1 * SP.d ** 2 / 2
+    assert abs(SP.Dx - approx) / approx < 0.01
+    assert abs(SP.full.D[0, 0] * (1 - 0.0025) - SP.Dx) / SP.Dx < 0.05
+
+
+def test_sandwich_beam_split():
+    r = sandwich_beam(SW, SP, 275, 400, 1000, "ss-center")
+    near(r["delta_bend"], 1000 * 400 ** 3 / (48 * SP.Dx * 275), 1e-9)
+    near(r["delta_shear"], 1000 * 400 / (4 * SP.Sx * 275), 1e-9)
+
+
+def test_two_span():
+    D, U = 5e8, 1e5
+    k = lambda L: 1 / (L ** 3 / (48 * D) + L / (4 * U))
+    r = two_span(200, k(200), 400, k(400))
+    near(r["D"], D); near(r["U"], U)
+
+
+def test_sandwich_plate_shear_effect():
+    r = plate_buckling(PlateInput(500, 400, ["S"] * 4, sandwich_section(SP), "original", 6), [-1, 0, 0])
+    assert r.SF < r.SF_bend_only
+
+
+# ---------------- Formula Student ----------------
+def test_fs_tubes_and_zone():
+    t = tube_props(25.4, 1.65)
+    near(t["I"], math.pi / 64 * (25.4 ** 4 - 22.1 ** 4))
+    assert baseline_3pt(DEFAULT_ZONES[2], 400)["EI"] > 0
+    face = [(TWILL, a) for a in (0, 45, 0, 45)]
+    e = evaluate_zone(DEFAULT_ZONES[2], SandwichInput(face, face[::-1], M.BUILTIN_CORES[0], 25, "x"), 400)
+    assert e["ratios"]["EI"] > 0 and e["mass"] > 0
+
+
+# ---------------- monocoque ----------------
+def _walls(p):
+    return {sw["id"]: wall_from_props(sw["id"], prj.sandwich(p, sw["id"])[1]) for sw in p["sandwiches"]}
+
+
+def test_closed_box_bredt():
+    p = prj.default_project()
+    walls = _walls(p)
+    st = dict(x=0, wBot=400, wTop=400, h=300, z0=0)
+    seg = dict(floor="sw-gen", side="sw-gen", top="sw-gen", rim=0)
+    r = closed_section_props(st, seg, walls)
+    Gt = walls["sw-gen"].Gt
+    near(r["GJ"], 4 * (400 * 300) ** 2 / (2 * (400 + 300) / Gt), 1e-9)
+
+
+def test_open_channel_warping_constant():
+    """Equal-thickness channel: compare EΓ with the textbook formula t b³ h² /12 · (3b t + 2h t)/(6b t + h t)."""
+    p = prj.default_project()
+    walls = _walls(p)
+    st = dict(x=0, wBot=300, wTop=300, h=200, z0=0)  # web (floor) h_w = 300, flanges (sides) b_f = 200
+    seg = dict(floor="sw-gen", side="sw-gen", top="", rim=0)
+    r = open_section_props(st, seg, walls)
+    Et = walls["sw-gen"].Et
+    hw, bf = 300.0, 200.0
+    ref = Et * bf ** 3 * hw ** 2 / 12 * (3 * bf + 2 * hw) / (6 * bf + hw)
+    near(r["EGamma"], ref, 1e-6)
+    near(r["EIy"], Et * (2 * bf ** 3 / 12 + 2 * bf * (bf / 2 - r["zc"]) ** 2 + hw * r["zc"] ** 2), 1e-9)
+
+
+def test_monocoque_default_runs():
+    p = prj.default_project()
+    r = analyse(p["monocoque"], _walls(p))
+    assert r.mass > 5 and r.k_tors > 0 and r.k_bend > 0
+    assert sum(s["share"] for s in r.segments) == pytest.approx(1.0)
+    # closing the cockpit must make the tub stiffer
+    m2 = p["monocoque"]
+    for s in m2["segments"]:
+        s["top"] = "sw-gen"
+    r2 = analyse(m2, _walls(p))
+    assert r2.k_tors > r.k_tors
+
+
+# ---------------- test data ----------------
+def test_curve_processing_recovers_stiffness():
+    k, P1 = 900.0, 9000.0
+    d = np.linspace(0, 12, 300)
+    toe = 0.4
+    P = np.where(d < toe, 0, k * (d - toe))
+    P = np.where(P > P1, P1 * 0.4, P)
+    pr = td.analyse_curve(d, P, (0.1, 0.5))
+    near(pr["k"], k, 1e-6)
+    near(pr["d0"], toe, 1e-6)
+    near(pr["Pmax"], P[np.argmax(P)], 1e-12)
+    near(pr["energy"], 0.5 * pr["Pmax"] ** 2 / k, 0.02)
+
+
+def test_evaluate_test_ratios():
+    p = prj.default_project()
+    s, sp = prj.sandwich(p, "sw-sis")
+    th = td.theory_3pb(s, sp, 275, 400)
+    d = np.linspace(0, th["d"] * 1.5, 400)
+    Pc = np.minimum(th["k"] * 0.9 * d, th["P"] * 0.95)
+    Pc[d > th["d"] * 1.2] *= 0.3
+    r = td.evaluate_test(dict(type="3pb", kMethod="fit", params=dict(b=275, L=400, pad=25)), d, Pc, th)
+    assert r["ratio_k"] == pytest.approx(0.9, rel=1e-3)
+    assert r["ratio_P"] == pytest.approx(0.95, rel=1e-3)
+    assert r["ratio_E"] == pytest.approx(0.95 ** 2 / 0.9, rel=0.02)  # E = P²/2k up to the peak
+
+
+def test_fit_thickness():
+    t = [1.0, 1.0, 2.0, 3.0]
+    lin = td.fit_thickness(t, [0.7 + 0.1 * x for x in t], "linear")
+    assert lin["kind"] == "linear" and lin["a"] == pytest.approx(0.7) and lin["b"] == pytest.approx(0.1) and lin["r2"] == pytest.approx(1.0)
+    pw = td.fit_thickness(t, [0.8 * x ** 0.2 for x in t], "power")
+    assert pw["kind"] == "power" and pw["a"] == pytest.approx(0.8) and pw["b"] == pytest.approx(0.2)
+    mean = td.fit_thickness(t, [0.8, 1.0, 0.9, 0.9], "mean")
+    assert mean["a"] == pytest.approx(0.9) and mean["b"] == 0
+    one = td.fit_thickness([1.5, 1.5], [0.8, 1.0], "linear")  # one thickness only → mean
+    assert one["kind"] == "mean" and one["a"] == pytest.approx(0.9)
+    assert td.fit_thickness([], [], "linear") is None
+    assert td.eval_fit(lin, 5.0) == (pytest.approx(1.0), True) and td.eval_fit(lin, 2.0) == (pytest.approx(0.9), False)
+
+
+def test_correlation_through_skin_thickness_and_layup_knockdowns():
+    from compstudio import testpanels as tp
+    p = prj.default_project()
+    gs = lambda sid: prj.sandwich(p, sid)
+    lays = [s["id"] for s in p["sandwiches"]][:3]
+    for i, sid in enumerate(lays):  # each layup: measured = f · theory with f growing with skin thickness
+        pn = tp.new_panel(f"P{i}", sid)
+        p["panels"].append(pn)
+        for typ in ("3pb", "ps"):
+            th = td.series_theory(tp.setup_for(p, pn, typ), gs)
+            f = 0.6 + 0.1 * (gs(sid)[1].t1 + gs(sid)[1].t2)
+            d = np.linspace(0, th["d"] * f * 2, 600)
+            P = np.minimum(th["k"] * f * d, th["P_first"] * f)
+            P[d > th["d"] * 1.3] *= 0.3
+            pn["tests"][typ]["curve"] = dict(d=d.tolist(), P=P.tolist())
+    tp.corr_settings(p)["setup"]["3pb"]["kMethod"] = "fit"
+    rows = tp.correlation_rows(p, gs)
+    assert len(rows) == 2 * len(lays) and all("error" not in r for r in rows)
+    r0 = next(r for r in rows if r["test"] == "3pb")
+    assert r0["ratio_k"] == pytest.approx(0.6 + 0.1 * r0["t_skin"], rel=2e-3) and r0["t_skin"] == pytest.approx(r0["t_out"] + r0["t_in"])
+    fits = tp.thickness_fits(rows, "linear")
+    if len({round(r["t_skin"], 6) for r in rows}) > 1:
+        assert fits[("3pb", "ratio_P")]["b"] == pytest.approx(0.1, rel=0.02)
+    # excluding a test removes it from the fit; every sandwich layup gets kd from the fit at its own skin thickness
+    tp.set_excluded(p, rows[0]["panel"], "3pb", True)
+    assert tp.correlation_rows(p, gs)[0]["excluded"] and tp.thickness_fits(tp.correlation_rows(p, gs), "linear")[("3pb", "ratio_k")]["n"] == len(lays) - 1
+    tp.set_excluded(p, rows[0]["panel"], "3pb", False)
+    import copy
+    zones_before = copy.deepcopy(p["fs"]["zones"])
+    kd = tp.layup_knockdowns(p, fits, gs)
+    assert p["fs"]["zones"] == zones_before  # the SES zones are not an input
+    assert [r["sandwich"] for r in kd] == [s["id"] for s in p["sandwiches"]] and set(kd[0]["kd"]) == {"stiffness", "strength", "perimeter"}
+    assert sum(r["tests"] for r in kd) == 2 * len(lays)
+    by = {r["sandwich"]: r["kd"] for r in kd}
+    hit = tp.apply_knockdowns(p, kd)  # SES zones only as the target
+    lay = next(l for z in p["fs"]["zones"] for l in z["layups"])
+    assert hit and lay["kd"]["strength"] == pytest.approx(by[lay["sandwich"]]["strength"], abs=1e-4)
+
+
+def test_corr_setup_taken_over_from_old_series():
+    from compstudio import testpanels as tp
+    p = prj.default_project()
+    p.pop("corr", None)
+    p["tests"] = [dict(id="s1", type="3pb", name="a", sandwich="sw-sis", panels=["x"], exclude=["x"], params=dict(b=300, L=500, pad=30),
+                       kMethod="fit", window=[0.2, 0.5], drop=0.2)]
+    c = tp.corr_settings(p)
+    assert c["setup"]["3pb"]["params"] == dict(b=300, L=500, pad=30) and c["setup"]["3pb"]["kMethod"] == "fit"
+    assert c["exclude"]["3pb"] == ["x"] and c["setup"]["ps"]["params"]["dPunch"] == 25 and c["fit"] == "linear"
+
+
+def test_perimeter_shear_theory():
+    p = prj.default_project()
+    s, sp = prj.sandwich(p, "sw-sis")
+    th = td.theory_ps(s, sp, 25, 32)
+    assert th["k"] > 0 and th["P_first"] > 0 and th["P"] >= th["P_first"]
+    assert abs(sum(th["parts"].values()) - 1) < 1e-9
+
+
+def test_annular_plate_limit():
+    """Small punch, SS edge → approaches point-load SS plate w = P a² (3+ν)/(16 π D (1+ν))."""
+    D, nu, a = 1e6, 0.3, 100.0
+    w = td._annular_plate_deflection(1.0, D, nu, 1e-3, a)
+    ref = a * a * (3 + nu) / (16 * math.pi * D * (1 + nu))
+    assert abs(w - ref) / ref < 1e-3
+
+
+def test_parse_table_formats():
+    h, a = td.parse_table("Disp (mm);Load (kN)\n0,0;0,0\n0,5;1,25\n1,0;2,5\n")
+    assert h[0].startswith("Disp") and a[2, 1] == 2.5
+    _h, d, P = td.curve_from_text("0\t0\n0.5\t1.2\n1\t2.4\n1.5\t3.6\n2\t4.8\n", P_unit="kN")
+    assert P[-1] == 4800
+
+
+# ---------------- misc ----------------
+def test_misc():
+    r = micromechanics(M.BUILTIN_FIBERS[0], M.BUILTIN_MATRICES[0], 0.6, "rom")
+    near(r["E1"], 230000 * 0.6 + 3500 * 0.4)
+    near(ply_thickness(200, 1.8, 0.5), 200 / 900)
+    assert coupon_check(3, 100, 25, 1, 5, 200, 1.8, 1.2)["Vf"] > 0.3
+    near(open_hole_kt(build_laminate([(ISO, 0)]).A), 3, 1e-6)
+    v = carpet(CFRP, "Ex")[100][0][1]
+    assert abs(v - CFRP.E1) / CFRP.E1 < 0.01
+    L = build_laminate([(CFRP, a) for a in parse_layup("[0/±45/90]s")])
+    t = tube_analysis(L, 20, 500, F=-1000, T=10000, M=50000, closed_ends=False)
+    assert t["worst"]["SF"] > 0
+    bj = bolted_joint(dict(L=L, Fbr=600, composite=True), dict(t=3, E=71000, Fbr=900, composite=False), False, 1, 2, 18, 24, 15, 24, 6, "ti64", 70, 1, 1, "tsaiWu")
+    near(sum(bj["loads"]), bj["Frow"], 1e-6)
+    bd = bonded_joint(L, "single", 800, 2500, 0.2, 25, 25, 5000, 30, 40)
+    assert bd["tau_max"] > bd["tau_avg"]
+
+
+def test_two_peak_perimeter_curve_uses_first_failure():
+    """Perimeter shear: a second hump higher than the first peak must not pollute the stiffness fit."""
+    d = np.linspace(0, 4, 400)
+    k, P1 = 5000.0, 6000.0
+    P = np.where(d <= P1 / k, k * d, 0.45 * P1 + 0.8 * P1 * np.sin(np.clip((d - P1 / k) / (4 - P1 / k), 0, 1) * np.pi) ** 1.5)
+    pr = td.analyse_curve(d, P)
+    assert pr["P_first"] == pytest.approx(P1, rel=0.01)
+    assert pr["k"] == pytest.approx(k, rel=1e-3)
+    assert pr["Pmax"] > pr["P_first"]
+
+
+# ---------------- multiple layups per zone ----------------
+
+
+def test_zone_layups_migration_and_area_push():
+    old = prj.default_project()
+    z = old["fs"]["zones"][2]
+    z.pop("layups"); z.update(sandwich="sw-sis", areaM2=0.42, kd=dict(stiffness=0.9, strength=0.8))
+    p = prj.migrate(old)
+    lay = p["fs"]["zones"][2]["layups"]
+    assert len(lay) == 1 and lay[0]["sandwich"] == "sw-sis" and lay[0]["areaM2"] == 0.42 and lay[0]["kd"]["stiffness"] == 0.9
+    assert "sandwich" not in p["fs"]["zones"][2]
+    prj.apply_zone_areas(p, {("sis", "sw-sis"): dict(area=0.3), ("sis", "sw-gen"): dict(area=0.2)}, "CAD")
+    lay = {l["sandwich"]: l for l in p["fs"]["zones"][2]["layups"]}
+    assert lay["sw-sis"]["areaM2"] == 0.3 and lay["sw-sis"]["kd"]["strength"] == 0.8  # knock-down kept per layup
+    assert lay["sw-gen"]["areaM2"] == 0.2
+
+
+def test_max_gradient_300_points():
+    """Toe + linear + softening curve: the highest 2-point gradient ≥ 1 mm apart is the linear slope; brute force agrees."""
+    rng = np.random.default_rng(1)
+    d = np.linspace(0, 12, 5000)
+    k = 950.0
+    P = np.where(d < 0.6, 300 * d ** 2 / 0.6, 0)  # toe
+    P = np.where(d >= 0.6, 180 + k * (d - 0.6), P)
+    P = np.where(d > 7, P[np.searchsorted(d, 7)] + 200 * (d - 7), P)  # softening
+    P = P + rng.normal(0, 3, len(d))
+    g = td.max_gradient(d, P, 300, 1.0)
+    pd_, pP, idx = td.pick_points(d, P, 300)
+    assert len(pd_) == 300 and idx[0] == 0 and idx[-1] == len(d) - 1
+    best = max((pP[j] - pP[i]) / (pd_[j] - pd_[i]) for i in range(300) for j in range(300) if pd_[j] - pd_[i] >= 1.0)
+    near(g["k"], best, 1e-12)
+    assert g["d2"] - g["d1"] >= 1.0
+    assert g["k"] == pytest.approx(k, rel=0.02)
+    pr = td.analyse_curve(d, P, method="gradient")
+    near(pr["k"], g["k"], 1e-12)
+    assert pr["grad"]["P1"] == pytest.approx(pr["k"] * pr["grad"]["d1"], abs=1e-6)  # toe-corrected line passes through the origin
+    with pytest.raises(ValueError):
+        td.max_gradient([0, 0.2, 0.4, 0.6], [0, 1, 2, 3], 300, 1.0)
+
+
+def test_gradient_chart_export(tmp_path):
+    from compstudio.ui.gradient_chart import chart_info, plotly_fig, points_csv_rows, save_matplotlib
+    d = np.linspace(0, 6, 1500)
+    P = np.minimum(900 * d, 4000.0)
+    pr = td.analyse_curve(d, P, method="gradient")
+    ci = chart_info("S1", dict(name="Series", minDx=1.0), pr, dict(k=1000.0))
+    fig = plotly_fig(ci)
+    assert len(fig["data"]) == 7  # incl. the highlighted linear segment
+    assert ci["d"][0] == 0 and ci["g"]["pd"][0] == 0 and ci["P"][0] == 0 and ci["g"]["pP"][0] == 0  # starts at (0, 0)
+    assert abs(ci["x0"] - pr["d0"]) < 1e-6  # the curve starts at P = 0 here, so the stiffness line starts at the toe point
+    rows = points_csv_rows(ci)
+    from compstudio.ui.gradient_chart import points_txt
+    f_txt, d_txt = points_txt(ci)
+    assert f_txt.splitlines() == [r[0] for r in rows] and d_txt.splitlines() == [r[1] for r in rows] and f_txt.splitlines()[0] == "0"
+    assert abs(float(d_txt.splitlines()[0].replace(",", ".")) - pr["d"][0]) < 1e-5  # toe-corrected, not shifted to 0
+    f0, d0 = points_txt(ci, d_zero=True)  # toggled per test: displacement from 0, force unchanged
+    assert d0.splitlines()[0] == "0" and f0 == f_txt and len(d0.splitlines()) == 300
+    assert len(rows) == 300 and all(len(r) == 2 and "." not in r[0] + r[1] for r in rows) and any("," in r[0] for r in rows) and max(float(r[0].replace(",", ".")) for r in rows) <= 4.0
+    for ext in ("png", "svg", "pdf"):
+        f = tmp_path / f"c.{ext}"
+        save_matplotlib(ci, str(f), dpi=80)
+        assert f.stat().st_size > 1000
+
+
+def test_pamg5056_seed_cores():
+    c = {x["id"]: x for x in M.SEED_CORES}
+    assert len(c) == 19 and not any(x["builtIn"] for x in c.values())
+    a = c["core-pamg5056-18-3.1"]  # 1/8" 3.1 pcf row: 50 kg/m³, Fc min 260 psi, Fs L min 200 psi, G L 50 ksi, Fs W min 110 psi, G W 23 ksi
+    assert a["rho"] == 50 and a["cell"] == 3.2
+    assert a["FcU"] == pytest.approx(1.79, abs=0.01) and a["FsL"] == pytest.approx(1.38, abs=0.01) and a["FsW"] == pytest.approx(0.76, abs=0.01)
+    assert a["GL"] == pytest.approx(345, abs=1) and a["GW"] == pytest.approx(159, abs=1)
+    # added once to old projects, and a deleted seed core stays deleted
+    p = prj.default_project()
+    old = {k: v for k, v in p.items() if k != "seeds"}
+    old["cores"] = [x for x in p["cores"] if "pamg" not in x["id"]]
+    q = prj.migrate(old)
+    assert sum("pamg" in x["id"] for x in q["cores"]) == 19
+    q["cores"] = [x for x in q["cores"] if x["id"] != "core-pamg5056-18-3.1"]
+    assert sum("pamg" in x["id"] for x in prj.migrate(q)["cores"]) == 18
+
+
+def test_zone_equivalency_uses_user_geometry_only():
+    from compstudio.core import fs
+    z = dict(fs.DEFAULT_ZONES[2], od=30.0, wall=2.0, tubeCount=2, heightMm=300, baseI=1.0, minEnergy=1e9)
+    t = fs.tube_props(30.0, 2.0)
+    assert t["I"] == pytest.approx(math.pi / 64 * (30 ** 4 - 26 ** 4))
+    b = fs.baseline_3pt(z, 400)  # stray rule fields are ignored
+    assert b["EI"] == pytest.approx(2 * 200000 * t["I"])
+    p = prj.default_project()
+    s = prj.sandwich_input(p, "sw-sis")
+    e = fs.evaluate_zone(z, s, 400)
+    assert "rules" not in e
+    assert e["panel"]["EI"] == pytest.approx(sandwich_props(s).Dx * 300)
+    r = e["ratios"]
+    assert e["pass_"] == (r["EI"] >= 1 and r["strength"] >= 1 and r["energy"] >= 1 and r["perimeter"] >= 1)
+    old = dict(p, fs=dict(p["fs"], zones=[dict(p["fs"]["zones"][0], baseI=8509.0, baseA=119.0, minEnergy=65.0)]))
+    zq = prj.migrate(old)["fs"]["zones"][0]
+    assert not any(k in zq for k in ("baseI", "baseA", "minEnergy"))
+
+
+def test_max_gradient_linear_elastic_region():
+    # chord R² from prefix sums equals the brute-force value
+    rng = np.random.default_rng(1)
+    d = np.sort(rng.uniform(0, 5, 40))
+    P = 900 * d + rng.normal(0, 30, 40)
+    r2, m = td._chord_r2(d, P)
+    for i, j in ((0, 39), (3, 17), (5, 30)):
+        x, y = d[i:j + 1], P[i:j + 1]
+        k = (P[j] - P[i]) / (d[j] - d[i])
+        ref = 1 - ((y - (P[i] + k * (x - d[i]))) ** 2).sum() / ((y - y.mean()) ** 2).sum()
+        assert r2[i, j] == pytest.approx(ref, abs=1e-9) and m[i, j] == j - i + 1
+    # 1000 N/mm with a slip (plateau then a steep 3000 N/mm re-seating jump): the steepest 1 mm chord spans the jump and is not linear
+    d = np.linspace(0, 6, 3000)
+    P = np.interp(d, [0, 2, 2.5, 3, 6], [0, 2000, 2000, 3500, 6500])
+    free = td.max_gradient(d, P, 300, 1.0, r2_min=0.0)
+    lin = td.max_gradient(d, P, 300, 1.0, r2_min=0.995)
+    assert free["k"] > 1400 and free["r2"] < 0.995
+    assert lin["linear"] and lin["k"] == pytest.approx(1000, rel=0.05) and lin["r2"] >= 0.995
+    # nothing after the end of the elastic region is used
+    e = td.max_gradient(d, P, 300, 1.0, r2_min=0.995, i_end=1500)
+    assert e["d2"] <= d[1500] + 1e-9 and e["d_end"] <= d[1500] + 1e-9
+    # no linear pair at all: unconstrained maximum, flagged
+    dq = np.linspace(0, 3, 400)
+    q = td.max_gradient(dq, 500 * dq ** 3, 300, 1.0, r2_min=0.99999)
+    assert not q["linear"] and q["k"] > 0
+
+
+
+def test_swelling_coefficients_per_percent_moisture():
+    from compstudio import project as prj
+    from compstudio.core import materials as mats
+    # built-ins: ΔM is entered in %, so β is strain per 1 % moisture (≤ ~0.01)
+    assert all(abs(p.get(k, 0)) <= mats.BETA_MAX for p in mats.BUILTIN_PLIES for k in ("b1", "b2"))
+    assert all(m["b"] <= mats.BETA_MAX for m in mats.BUILTIN_MATRICES)
+    # old project with a user copy carrying the per-fraction value: fixed once, and not again on the next load
+    old = prj.default_project()
+    old["seeds"] = [mats.SEED_TAG]
+    old["plies"].append(dict(mats.clone(mats.BUILTIN_PLIES[0], id="ply-user", name="copy"), b1=0, b2=0.4))
+    old["matrices"].append(dict(mats.clone(mats.BUILTIN_MATRICES[0], id="mat-user"), b=0.33))
+    new = prj.migrate(old)
+    u = next(p for p in new["plies"] if p["id"] == "ply-user")
+    r = next(m for m in new["matrices"] if m["id"] == "mat-user")
+    assert u["b2"] == pytest.approx(0.004) and u["b1"] == 0 and r["b"] == pytest.approx(0.0033)
+    assert mats.BETA_FIX_TAG in new["seeds"]
+    u["b2"] = 0.3  # a later edit is kept
+    assert next(p for p in prj.migrate(new)["plies"] if p["id"] == "ply-user")["b2"] == 0.3
+
+
+def test_monocoque_torque_points_anywhere_on_the_tub():
+    from compstudio.core.monocoque import torque_points, migrate_monocoque
+    from compstudio.ui.tub_sketch import insert_station, delete_station, clamp_loads
+    p = prj.default_project()
+    m, walls = p["monocoque"], _walls(p)
+    st = m["stations"]
+    r = analyse(m, walls)
+    C = {s["i"]: 1 / (s["k_seg"]) for s in r.segments}  # deg/(N·m) per segment
+    assert 1 / r.k_tors == pytest.approx(sum(C[i] for i in (1, 2, 3)))  # default 350 → 1450: segments 1..3
+    # front point half-way along segment 1 (closed footwell): only half of it counts
+    m["frontTorqueX"] = (st[1]["x"] + st[2]["x"]) / 2
+    r2 = analyse(m, walls)
+    assert 1 / r2.k_tors == pytest.approx(0.5 * C[1] + C[2] + C[3])
+    assert sum(s["share"] for s in r2.segments) == pytest.approx(1.0)
+    assert r2.profile["twist_deg"][-1] == pytest.approx(m["designTorque"] / r2.k_tors)
+    m["frontTorqueX"] = 2000
+    with pytest.raises(ValueError):
+        analyse(m, walls)
+    # old projects stored station indices
+    old = {k: v for k, v in default_monocoque().items() if k not in ("frontTorqueX", "rearTorqueX")} | dict(frontStation=2, rearStation=3)
+    assert torque_points(old) == (650, 1000)
+    mig = prj.migrate(dict(prj.default_project(), monocoque=old))["monocoque"]
+    assert (mig["frontTorqueX"], mig["rearTorqueX"]) == (650, 1000) and "frontStation" not in mig
+    assert migrate_monocoque(dict(mig)) == mig
+    # editing helpers used by the 2D views
+    m = default_monocoque()
+    n = len(m["stations"])
+    k = insert_station(m, 800)
+    assert k == 3 and len(m["stations"]) == n + 1 and len(m["segments"]) == n
+    a, b = m["stations"][2], m["stations"][4]
+    assert m["stations"][3]["wTop"] == pytest.approx(a["wTop"] + (b["wTop"] - a["wTop"]) * (800 - a["x"]) / (b["x"] - a["x"]), abs=0.1)
+    assert [bh["station"] for bh in m["bulkheads"]] == [0, 2, 5]
+    assert insert_station(m, 802) is None  # too close to an existing station
+    assert insert_station(m, 1700) == n + 1 and m["stations"][-1]["x"] == 1700
+    assert delete_station(m, 3) and [bh["station"] for bh in m["bulkheads"]] == [0, 2, 4]
+    m["rearTorqueX"] = 5000
+    clamp_loads(m)
+    assert m["rearTorqueX"] == 1700 and m["frontTorqueX"] < m["bendLoadX"] <= m["rearTorqueX"]
+    analyse(m, walls)
+
+
+def test_pfoerd_file_format(tmp_path):
+    import gzip, json as js
+    from compstudio import convert
+    p = prj.default_project()
+    f = tmp_path / "team.pfoerd"
+    prj.save(p, f)
+    data = f.read_bytes()
+    assert data.startswith(b"PFOERD/1\n")
+    doc = js.loads(gzip.decompress(data.split(b"\n", 1)[1]))
+    assert doc["format"] == "pfoerd" and doc["formatVersion"] == 1
+    assert prj.load(f)["monocoque"] == prj.migrate(p)["monocoque"] and not prj.is_legacy(f)
+    assert prj.with_ext("a/b.csproj.json").name == "b.pfoerd" and prj.with_ext("x").name == "x.pfoerd"
+    # damaged / newer files give clear errors
+    (tmp_path / "cut.pfoerd").write_bytes(data[:-20])
+    with pytest.raises(ValueError, match="damaged"):
+        prj.load(tmp_path / "cut.pfoerd")
+    (tmp_path / "new.pfoerd").write_bytes(b"PFOERD/9\n" + data.split(b"\n", 1)[1])
+    with pytest.raises(ValueError, match="version 9"):
+        prj.load(tmp_path / "new.pfoerd")
+    # old .csproj.json: still opens, and converts losslessly with a backup
+    old = tmp_path / "sub" / "old.csproj.json"
+    old.parent.mkdir()
+    raw = dict(p, monocoque={k: v for k, v in p["monocoque"].items() if k not in ("frontTorqueX", "rearTorqueX")} | dict(frontStation=1, rearStation=4))
+    old.write_text(js.dumps(raw), encoding="utf-8")
+    assert prj.is_legacy(old) and prj.load(old)["monocoque"]["frontTorqueX"] == 350
+    assert convert.find_legacy([tmp_path]) == [old]
+    status, dst = convert.convert_file(old)
+    assert status == "converted" and dst == tmp_path / "sub" / "old.pfoerd" and not old.exists()
+    assert (tmp_path / "sub" / "_old_csproj_json" / "old.csproj.json").exists()
+    assert prj.load_raw(dst) == js.loads(js.dumps(raw))
+    assert convert.find_legacy([tmp_path]) == []  # the backup folder is skipped
+
+
+def test_test_panels_migration_combine_and_media(tmp_path):
+    import shutil
+    from compstudio import testpanels as tp
+    from compstudio.core.fs import evaluate_zone, DEFAULT_ZONES
+    p = prj.default_project()
+    d = list(np.linspace(0, 5, 50)); P = [900 * x for x in d]
+    sp = lambda n, en=True: dict(name=n, d=d, P=P, enabled=en, source="")
+    p["tests"] = [dict(id="t1", type="3pb", name="3pb", sandwich="sw-sis", params={}, specimens=[sp("A"), sp("B", False)]),
+                  dict(id="t2", type="ps", name="ps", sandwich="sw-sis", params={}, specimens=[sp("A"), sp("C")]),
+                  dict(id="t3", type="3pb", name="other", sandwich="sw-gen", params={}, specimens=[sp("A")]),
+                  dict(id="t4", type="c273", name="core", core="core-al-3.1", params={}, specimens=[sp("K")])]
+    m = prj.migrate(p)
+    names = sorted(x["name"] for x in m["panels"])
+    assert names == ["A", "B", "C", "other / A"]  # same name + layup + other test → one panel (A); other layup → own panel
+    A = next(x for x in m["panels"] if x["name"] == "A")
+    assert tp.has_curve(A, "3pb") and tp.has_curve(A, "ps")
+    t1, t2, t4 = (next(s for s in m["tests"] if s["id"] == i) for i in ("t1", "t2", "t4"))
+    assert len(t1["panels"]) == 2 and len(t1["exclude"]) == 1 and len(t2["panels"]) == 2 and "specimens" in t4
+    assert m["corr"]["exclude"]["3pb"] == t1["exclude"]  # set-up and exclusions taken over from the old series
+    assert prj.migrate(m)["panels"] == m["panels"]  # runs once
+    # combine C (ps only) into B (3pb only): B gets both, exclusions follow
+    B = next(x for x in m["panels"] if x["name"] == "B"); C = next(x for x in m["panels"] if x["name"] == "C")
+    tp.set_excluded(m, C["id"], "ps", True)
+    assert tp.combine_panels(m, B["id"], C["id"]) == []
+    assert tp.has_curve(B, "ps") and len(m["panels"]) == 3 and m["corr"]["exclude"]["ps"] == [B["id"]]
+    res = tp.panel_results(m, B, lambda sid: prj.sandwich(m, sid))
+    assert set(res) == {"3pb", "ps"} and res["3pb"]["k"] == pytest.approx(900, rel=0.01)
+    # media: found again through the relative path after the project folder moves
+    proj = tmp_path / "a" / "team.pfoerd"; proj.parent.mkdir()
+    photo = tmp_path / "a" / "pics" / "p1.jpg"; photo.parent.mkdir(); photo.write_bytes(b"x")
+    mm = tp.new_media(photo, project_path=proj)
+    assert mm["kind"] == "image" and mm["rel"] == "pics/p1.jpg"
+    B["media"].append(mm)
+    shutil.move(str(tmp_path / "a"), str(tmp_path / "b"))
+    assert tp.resolve_media(mm, tmp_path / "b" / "team.pfoerd") == str(tmp_path / "b" / "pics" / "p1.jpg")
+    n, missing = tp.collect_media(m, tmp_path / "b" / "team.pfoerd")
+    assert n == 1 and not missing and (tmp_path / "b" / "team_media" / "B" / "panel" / "p1.jpg").exists()
+    assert tp.media_kind("x.MP4") == "video" and tp.media_kind("x.csv") == "raw"
+    # SES: kd perimeter scales the perimeter-shear capacity
+    z = dict(DEFAULT_ZONES[2])
+    s_, _ = prj.sandwich(m, "sw-sis")
+    r1 = evaluate_zone(z, s_, 400, dict(stiffness=1, strength=1))
+    r2 = evaluate_zone(z, s_, 400, dict(stiffness=1, strength=1, perimeter=0.5))
+    assert r2["ratios"]["perimeter"] == pytest.approx(0.5 * r1["ratios"]["perimeter"]) and r2["ratios"]["EI"] == r1["ratios"]["EI"]
+
+
+def test_time_column_video_sync_and_panel_export(tmp_path):
+    import json as js
+    from compstudio import testpanels as tp
+    text = "Zeit [s];Weg [mm];Kraft [kN]\n" + "\n".join(f"{0.5 * i:.1f};{0.1 * i:.2f};{0.9 * i:.3f}".replace(".", ",") for i in range(50))
+    c = td.read_curve(text, d_col=1, P_col=2, P_unit="kN", t_col=0, t_unit="s")
+    assert c["t"][10] == pytest.approx(5.0) and c["P"][10] == pytest.approx(9000)
+    d, P, t = td.decimate(c["d"], c["P"], c["t"], n=20)
+    assert len(t) == len(d) <= 21 and P[-1] == pytest.approx(max(c["P"]))
+    assert td.curve_from_text(text, 1, 2, t_col=0)[1][3] == pytest.approx(0.3)  # old 3-value form still works
+    curve = dict(d=list(c["d"]), P=list(c["P"]), t=list(c["t"]))
+    assert tp.has_time(curve) and not tp.has_time(dict(d=[0, 1], P=[0, 1]))
+    # hand sync: video 2.0 s = data 0 s, video 6.0 s = data 20 s → 5 data s per video s
+    rate, off = tp.rate_from_two(2.0, 0.0, 6.0, 20.0)
+    assert (rate, off) == pytest.approx((5.0, 2.0))
+    sy = dict(offset=off, rate=rate)
+    assert tp.data_time(4.0, sy) == pytest.approx(10.0) and tp.video_time(10.0, sy) == pytest.approx(4.0)
+    at = tp.curve_at(curve, tp.data_time(4.05, sy))  # data 10.25 s: between samples 20 and 21
+    assert at["state"] == "during" and at["d"] == pytest.approx(2.05) and at["P"] == pytest.approx(18450)
+    assert tp.curve_at(curve, -1)["state"] == "before" and tp.curve_at(curve, 99)["state"] == "after"
+    assert tp.offset_for(3.0, 10.0, 5.0) == pytest.approx(1.0)
+    with pytest.raises(ValueError):
+        tp.rate_from_two(2.0, 5.0, 3.0, 1.0)
+    # export: curve CSV with time, media copies, info and json
+    vid = tmp_path / "src" / "run.mp4"; vid.parent.mkdir(); vid.write_bytes(b"v" * 10)
+    pn = tp.new_panel("P/1", "sw-sis")
+    pn["tests"]["3pb"]["curve"] = curve
+    m = tp.new_media(vid); m["sync"] = dict(offset=2.0, rate=5.0, test="3pb")
+    pn["tests"]["3pb"]["media"].append(m)
+    pn["media"].append(tp.new_media(tmp_path / "missing.jpg"))
+    n, missing = tp.export_panel({}, pn, tmp_path / "out", layup_name="SIS")
+    root = tmp_path / "out" / "P_1"
+    assert (root / "3pb" / "run.mp4").read_bytes() == b"v" * 10 and missing == ["P/1: missing.jpg"]
+    assert (root / "3pb" / "curve.csv").read_text().startswith("time_s,displacement_mm,load_N\n0.0000,")
+    assert "video sync: offset 2.000 s" in (root / "info.txt").read_text(encoding="utf-8")
+    assert js.loads((root / "panel.json").read_text(encoding="utf-8"))["tests"]["3pb"]["media"][0]["sync"]["rate"] == 5.0
+
+
+def test_select_columns_machine_csv_format():
+    """Format of the team's testing machine: metadata lines, header RecNo;TIME[ms];CH1…, semicolons, decimal commas,
+    load and displacement recorded negative."""
+    rows = "\n".join(f"{i};{100 * i};{-90.5 * i:.3f};0,001;{-0.05 * i:.4f}".replace(".", ",") for i in range(40))
+    text = "﻿Store;0;;;\nTime;0;;;\nPrepType;0;;;\nRecNo;TIME[ms];CH1;CH2;INC1\n" + rows
+    h, a = td.parse_table(text)
+    assert h[:3] == ["RecNo", "TIME[ms]", "CH1"] and a.shape == (40, 5)
+    c = td.select_columns(a, d_col=4, P_col=2, t_col=1, t_unit="ms", neg_d=True, neg_P=True, row0=3, row1=30)
+    assert len(c["d"]) == 28 and c["t"][0] == pytest.approx(0.2) and c["P"][-1] == pytest.approx(90.5 * 29) and c["d"][-1] == pytest.approx(0.05 * 29)
+    only_P = td.select_columns(a, 4, 2, neg_d=False, neg_P=True)  # signs per axis
+    assert only_P["d"][-1] < 0 < only_P["P"][-1]
+    old = td.read_curve(text, 4, 2)  # no sign flags: old automatic flip of a negative load (both axes)
+    assert old["P"][-1] > 0 and old["d"][-1] > 0
+    with pytest.raises(ValueError):
+        td.select_columns(a, 4, 2, row0=40, row1=40)
+
+
+def test_perimeter_shear_peaks_parsed_and_marked():
+    from compstudio import testpanels as tp
+    # two-skin punch curve: rise → 1st peak 10 kN → drop → rise → 2nd peak 14 kN, peaks deliberately between even picks
+    d = np.linspace(0, 20, 1301)
+    plain = set(td.pick_points(d, d, 300)[2].tolist())
+    k1 = next(k for k in range(390, 400) if k not in plain)  # peak samples the even picks skip
+    k2 = next(k for k in range(1170, 1180) if k not in plain)
+    P = np.interp(d, [0, d[k1], d[k1] + 0.2, 12, d[k2], d[k2] + 0.3, 20], [0, 10000, 4000, 3000, 14000, 6000, 5000])
+    pk1, pk2 = P[d < 9].max(), P.max()  # the sampled peaks (the corners lie between samples)
+    _d, _P, idx0 = td.pick_points(d, P, 300)
+    assert P[idx0].max() < pk2  # plain picking misses the true maximum here
+    pd_, pP, idx, peaks = td.pick_points_peaks(d, P, 300)
+    assert len(idx) == 300 and pP.max() == pk2 and set(peaks) <= set(idx.tolist())
+    i1, i2 = td.auto_peaks(P, 0.15)
+    assert P[i1] == pk1 and P[i2] == pk2 and i1 < i2
+    a = td.analyse_curve(d, P, drop=0.15)
+    assert a["P_first"] == pk1 and a["P_second"] == pk2
+    j = int(np.argmin(abs(d - 5.0)))  # hand mark below the automatic peak
+    b = td.analyse_curve(d, P, drop=0.15, peak1=j, peak2=i2)
+    assert b["P_first"] == pytest.approx(P[j]) and b["peak1_marked"] and b["peak2_marked"] and b["energy_first"] < a["energy_first"]
+    # marks stored on a panel feed the panel's results and the series specimens
+    p = prj.default_project()
+    pn = tp.new_panel("PS1", "sw-sis")
+    pn["tests"]["ps"]["curve"] = dict(d=d.tolist(), P=P.tolist())
+    p["panels"].append(pn)
+    r0 = tp.panel_results(p, pn, lambda s: prj.sandwich(p, s))["ps"]["P"]
+    pn["tests"]["ps"]["peaks"] = dict(p1=j, p2=99999)  # out-of-range index is ignored
+    assert tp.marked_peaks(pn, "ps") == (j, None)
+    r1 = tp.panel_results(p, pn, lambda s: prj.sandwich(p, s))["ps"]["P"]
+    assert r0 == pytest.approx(pk1) and r1 == pytest.approx(P[j])
+    info = tp.peak_info(p, pn)
+    assert info["p1"] == j and info["auto"][0] == i1 and info["n"] == 300
+
+
+def test_export_project_with_media_zip(tmp_path):
+    import zipfile
+    from compstudio import package, testpanels as tp
+    proj = tmp_path / "team" / "demo.pfoerd"
+    proj.parent.mkdir()
+    media = tmp_path / "elsewhere"
+    media.mkdir()
+    photo, video, raw = media / "panel.jpg", media / "run.mp4", media / "Panel_A.csv"
+    photo.write_bytes(b"J" * 100); video.write_bytes(b"V" * 5000); raw.write_text("a;b\n1;2\n")
+    other = media / "sub"; other.mkdir(); (other / "panel.jpg").write_bytes(b"K" * 10)  # same name, other file
+    p = prj.default_project()
+    pn = tp.new_panel("Panel/A", "sw-fbh")
+    pn["media"] += [tp.new_media(photo, project_path=proj), tp.new_media(other / "panel.jpg", project_path=proj)]
+    vid = tp.new_media(video, project_path=proj)
+    vid["overlays"] = [dict(media=pn["media"][0]["id"], x=0.1, y=0.1, w=0.2)]
+    pn["tests"]["3pb"]["media"] += [vid, tp.new_media(raw, project_path=proj), tp.new_media(media / "gone.png", project_path=proj)]
+    p["panels"].append(pn)
+    prj.save(p, proj)
+    before = prj.load_raw(proj)
+    res = package.export_zip(p, proj, tmp_path / "out.zip")
+    assert res["files"] == 4 and len(res["missing"]) == 1 and "gone.png" in res["missing"][0]
+    assert prj.load_raw(proj) == before  # the open project is not changed
+    names = zipfile.ZipFile(tmp_path / "out.zip").namelist()
+    assert "demo.pfoerd" in names and "README.txt" in names
+    assert {"demo_media/Panel_A/panel/panel.jpg", "demo_media/Panel_A/panel/panel_1.jpg", "demo_media/Panel_A/3pb/run.mp4",
+            "demo_media/Panel_A/3pb/Panel_A.csv"} <= set(names)
+    # unzip somewhere else, with the original files gone: every link resolves into the media folder
+    dst = tmp_path / "unzipped"
+    zipfile.ZipFile(tmp_path / "out.zip").extractall(dst)
+    for f in (photo, video, raw, other / "panel.jpg"):
+        f.unlink()
+    q = prj.load(dst / "demo.pfoerd")
+    qp = next(x for x in q["panels"] if x["name"] == "Panel/A")
+    found = {m["name"]: tp.resolve_media(m, dst / "demo.pfoerd") for _p, _k, m in tp.all_media({"panels": [qp]})}
+    assert open(found["run.mp4"], "rb").read() == b"V" * 5000 and open(found["panel_1.jpg"], "rb").read() == b"K" * 10
+    assert found["gone.png"] is None
+    assert qp["tests"]["3pb"]["media"][0]["overlays"][0]["media"] == qp["media"][0]["id"]  # overlays keep their pictures
+    assert not (tmp_path / "out.zip.part").exists()
+
+
+
+def test_peak_points_csv_two_columns_from_zero():
+    from compstudio.ui.peak_chart import csv_rows
+    d = np.linspace(0.5, 4.5, 2000)
+    P = 200 + 3000 * np.sin(d)
+    info = dict(d=d, P=P, idx=np.unique(np.round(np.linspace(0, len(d) - 1, 300)).astype(int)), peaks=[], p1=None, p2=None)
+    rows = csv_rows(info)
+    assert len(rows) == 300 and all(len(r) == 2 and "." not in r[0] + r[1] for r in rows)
+    assert rows[0] == ["0", "0,5"] and abs(float(rows[-1][1].replace(",", ".")) - 4.5) < 1e-6  # force from 0, raw displacement
+    rz = csv_rows(info, d_zero=True)
+    assert rz[0] == ["0", "0"] and abs(float(rz[-1][1].replace(",", ".")) - 4.0) < 1e-6 and [r[0] for r in rz] == [r[0] for r in rows]
+    assert abs(float(rows[-1][0].replace(",", ".")) - 3.0 * (np.sin(4.5) - np.sin(0.5))) < 1e-4  # kN
+
+
+def test_autosave_remembers_project_file_and_unsaved_changes(tmp_path):
+    import os
+    from compstudio import project as prj
+    f = tmp_path / "p.pfoerd"
+    p = prj.default_project()
+    prj.save(p, f)
+    a = tmp_path / "autosave.pfoerd"
+    prj.save(p, a, session=dict(path=str(f), unsaved=True, sig=prj.file_sig(f)))
+    r = prj.load_autosave(a)
+    assert r["path"] == str(f) and r["unsaved"] and not r["changed"] and r["project"]["version"] == prj.load(f)["version"]
+    st = os.stat(f)
+    os.utime(f, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))  # the file was replaced by a newer copy
+    assert prj.load_autosave(a)["changed"]
+    prj.save(p, a, session=dict(path=str(tmp_path / "gone.pfoerd"), unsaved=False))
+    assert prj.load_autosave(a)["path"] is None  # the file was moved or deleted
+    prj.save(p, a, session=dict(path=None, unsaved=True))
+    assert prj.load_autosave(a)["unsaved"]  # untitled work stays marked unsaved
+    prj.save(p, a)  # an old autosave without session info still loads
+    assert prj.load_autosave(a)["path"] is None
+
+
+def test_combine_panels_keeps_peaks_and_moves_exclusions_with_the_curve():
+    from compstudio import project as prj, testpanels as tp
+    p = prj.default_project()
+    sw = p["sandwiches"][0]["id"]
+    a, b = tp.new_panel("A", sw), tp.new_panel("B", sw)
+    p.setdefault("panels", []).extend([a, b])
+    curve = dict(d=[0, 1, 2], P=[0, 10, 5])
+    a["tests"]["3pb"]["curve"] = dict(curve)
+    b["tests"]["3pb"]["curve"] = dict(curve)
+    b["tests"]["ps"]["curve"] = dict(curve)
+    b["tests"]["ps"]["peaks"] = dict(p1=1, p2=None)
+    tp.set_excluded(p, b["id"], "3pb", True)   # B's 3PB is dropped in the merge: A's own 3PB must stay used
+    tp.set_excluded(p, b["id"], "ps", True)    # B's PS comes over: its exclusion follows it
+    tp.combine_panels(p, a["id"], b["id"])
+    assert a["tests"]["ps"]["peaks"] == dict(p1=1, p2=None)
+    assert not tp.is_excluded(p, a, "3pb") and tp.is_excluded(p, a, "ps")
+    assert b["id"] not in sum(tp.corr_settings(p)["exclude"].values(), [])
