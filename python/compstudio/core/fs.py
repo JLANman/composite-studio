@@ -110,28 +110,31 @@ def evaluate_zone(z: dict, s: SandwichInput, span, kd=None, perimeter_mode="minS
     e_req = energy_requirement(z, base)
     ratios = dict(EI=panel["EI"] / base["EI"], strength=panel["Pfail"] / base["Pu"], energy=panel["energy"] / e_req if e_req else None,
                   perimeter=pv / z["perimeterShearReq"] if z["perimeterShearReq"] > 0 else None)
-    return dict(zone=z, height=h, base=base, panel=panel, ratios=ratios, pass_=_ok(ratios), energy_req=e_req,
+    return dict(zone=z, height=h, span=float(span), base=base, panel=panel, ratios=ratios, pass_=_ok(ratios), energy_req=e_req,
                 mass=p.areal_mass * (z.get("areaM2", 0.0) if area is None else area), areal_mass=p.areal_mass, perimeter=per, props=p, Pps=pv)
 
 
-def tested_zone(z: dict, height, span, bend=None, b_test=275.0, L_test=400.0, punch=None):
-    """SES equivalency of a tested panel scaled to panel height `height` [mm] at the SES span (as in the SES template).
+def tested_zone(z: dict, height, bend=None, b_test=275.0, L_test=400.0, punch=None):
+    """SES equivalency of a tested panel scaled to panel height `height` [mm], compared at the panel's own test span
+    L_test: the zone's baseline tubes are evaluated over the same span as the specimen was tested.
 
     bend: measured 3-point bend result dict(k [N/mm], P [N], E [N·mm]) of a specimen of width b_test over span L_test.
-      EI = k·L_test³/48 · h/b_test, P = P_test·(L_test/span)·h/b_test, energy = E_test·(h/b_test)·(span/L_test)
-      (linear-elastic scaling of a beam: P ∝ M/L, k ∝ EI/L³, energy = P²/2k).
+      Width scaling (beam width b → panel height h): EI = k·L_test³/48 · h/b_test, P = P_test · h/b_test,
+      energy = E_test · h/b_test.
     punch: measured perimeter shear first-peak load [N] (compared directly with the zone's requirement).
     No knock-downs are applied. A quantity without a test is None in `values`, and the zone result is then not decided
     (pass_ None) unless another quantity already fails.
     """
-    h = float(height)
+    h, L = float(height), float(L_test)
     if h <= 0:
         raise ValueError("Panel height must be > 0 mm")
-    base = baseline_3pt(z, span)
-    sw, sl = h / float(b_test), float(L_test) / float(span)
+    if L <= 0 or float(b_test) <= 0:
+        raise ValueError("Test span and specimen width must be > 0 mm")
+    base = baseline_3pt(z, L)
+    sw = h / float(b_test)
     vals = dict(EI=None, P=None, E=None, Pps=None)
     if bend:
-        vals.update(EI=bend["k"] * L_test ** 3 / 48 * sw, P=bend["P"] * sl * sw, E=bend["E"] * sw / sl)
+        vals.update(EI=bend["k"] * L ** 3 / 48 * sw, P=bend["P"] * sw, E=bend["E"] * sw)
     if punch is not None:
         vals["Pps"] = float(punch)
     r = lambda v, ref: None if v is None else v / ref
@@ -144,7 +147,7 @@ def tested_zone(z: dict, height, span, bend=None, b_test=275.0, L_test=400.0, pu
         ok = False
     else:
         ok = None if missing else True
-    return dict(zone=z, height=h, base=base, values=vals, ratios=ratios, pass_=ok, missing=missing, energy_req=e_req)
+    return dict(zone=z, height=h, span=L, base=base, values=vals, ratios=ratios, pass_=ok, missing=missing, energy_req=e_req)
 
 
 def correlate(pred_k, pred_P, test_k, test_P):

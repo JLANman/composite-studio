@@ -13,10 +13,10 @@ from PySide6.QtWidgets import QCheckBox, QFileDialog, QInputDialog, QLineEdit, Q
 from ... import project as prj
 from ... import testpanels as tp
 from ...core import testdata as td
-from ..common import C, PALETTE, Combo, Flow, Page, PlotView, Row, Table, button, card, exportable, fmt, hbox, layout, note, tabs, vbox
+from ..common import C, PALETTE, Combo, Flow, Num, Page, PlotView, Row, Table, button, card, exportable, fmt, hbox, layout, note, tabs, vbox
 from ..media import MediaStrip, MediaViewer
 from ..peak_chart import PeakChart
-from ..correlation_panel import CorrelationPanel
+from ..correlation_panel import FIXTURE, CorrelationPanel
 from ..import_dialog import ImportDialog
 
 
@@ -76,8 +76,18 @@ class TestDataPage(Page):
             w["media"] = MediaStrip(lambda t=typ: self.cur()["tests"][t]["media"] if self.cur() else None, self._pp)
             w["media"].picked.connect(lambda m, path, t=typ: self._show_media(m, path, t))
             w["media"].changed.connect(lambda: self.store.touch(self))
+            fx = Flow(4)
+            w["fix"] = {k: fx.add(l, Num(0, 80), u) for k, l, u in FIXTURE[typ]}
+            for k, x in w["fix"].items():
+                x.value.connect(lambda v, t=typ, k=k: self._set_fixture(t, k, v))
+            w["fixnote"] = note("")
+            w["fixnote"].setWordWrap(True)
+            fx.add("", button("Use set-up values", lambda t=typ: self._reset_fixture(t),
+                              tip="Use the default fixture of the Test set-up at the bottom for this panel"))
             self.tw[typ] = w
-            cards.append(card(lbl, Row(button("Import raw data…", lambda t=typ: self.import_curve(t), primary=True),
+            cards.append(card(lbl, note("Test fixture of <b>this panel</b> (e.g. its support span; the theory and the SES check of "
+                                        "this panel use it):"), fx, w["fixnote"],
+                              Row(button("Import raw data…", lambda t=typ: self.import_curve(t), primary=True),
                                        button("Re-select columns…", lambda t=typ: self.reselect(t))),
                               Row(button("Paste curve", lambda t=typ: self.paste(t)), button("Export CSV…", lambda t=typ: self.export_curve(t),
                                                                                                 tip="Export this test's curve as CSV"),
@@ -209,6 +219,7 @@ class TestDataPage(Page):
             self.name.setText("")
             self.notes.setPlainText("")
         self._loading = False
+        self._sync_fixture(force=True)
         self.pmedia.reload()
         for w in self.tw.values():
             w["media"].reload()
@@ -760,7 +771,51 @@ class TestDataPage(Page):
         self.both.show_fig(dict(data=data, layout=lay))
 
     # ---------------- overview
+    def _set_fixture(self, typ, k, v):
+        """Fixture size of the current panel's test; a value equal to the Test set-up removes the panel's own value."""
+        pn = self.cur()
+        if pn is None or self._loading:
+            return
+        if v <= 0:
+            self.error.show_error("Fixture dimensions must be > 0 mm.")
+            return
+        tp.set_panel_fixture(self.store.p, pn, typ, k, v)
+        self.store.touch(self)
+
+    def _reset_fixture(self, typ):
+        pn = self.cur()
+        if pn is None:
+            return
+        pn["tests"][typ].pop("fixture", None)
+        self._sync_fixture(force=True)
+        self.store.touch(self)
+
+    def _sync_fixture(self, force=False):
+        """Show the current panel's effective fixture, and which sizes differ from the Test set-up."""
+        p, pn = self.store.p, self.cur()
+        setup = tp.corr_settings(p)["setup"]
+        units = {typ: {k: (l, u) for k, l, u in FIXTURE[typ]} for typ in FIXTURE}
+        for typ, w in self.tw.items():
+            eff = tp.panel_fixture(p, pn, typ) if pn else setup[typ]["params"]
+            own = tp.panel_fixture_overrides(pn, typ) if pn else {}
+            for k, x in w["fix"].items():
+                x.setEnabled(pn is not None)
+                v = eff.get(k)
+                if v is None:
+                    continue
+                if force:
+                    x._t.stop()  # a pending edit belongs to the panel shown before
+                if x.get() != v and (force or not x.hasFocus()):
+                    x.set(v)
+                x.setStyleSheet(f"border:1px solid {C['accent']}" if k in own else "")
+            if own:
+                diff = ", ".join(f"{units[typ][k][0]} {v:g} {units[typ][k][1]} (set-up {setup[typ]['params'].get(k, 0):g})" for k, v in own.items())
+                w["fixnote"].setText(f"<span style='color:{C['accent']}'>Own values of this panel:</span> {diff}.")
+            else:
+                w["fixnote"].setText("Same as the <i>Test set-up</i> at the bottom (the default for all panels).")
+
     def refresh(self):
+        self._sync_fixture()
         v = self._visible()
         if self.list.count() != len(v) or any(self.list.item(i).text() != self._label(pn) for i, pn in enumerate(v)):
             self._fill()

@@ -9,7 +9,9 @@ The *Test data* page holds what came out of the test lab: one entry per physical
 |---|---|
 | Panel name, test date, notes | Identification. Use the notes for manufacturing, cure, batch, fixture and the failure description. |
 | Sandwich layup | The sandwich of the *Sandwich panels* page that the panel was made with. The theory for the panel's ratios always uses this layup. |
-| 3-point bend, perimeter shear | Each has a raw load–displacement curve, notes, and its own pictures, raw videos and raw files. |
+| 3-point bend, perimeter shear | Each has a raw load–displacement curve, notes, its own pictures, raw videos and raw files, and its **test fixture** (3PB: support span, specimen width, loading pad; PS: punch and support hole Ø). |
+
+**Test fixture per panel.** The fixture inputs on each test card belong to the selected panel. They start at the *Test set-up* at the bottom of the page (the default for all panels). Change one, for example the support span of a panel tested over 500 mm, and only that panel uses it: its theory, its ratios and its SES check (the tubes are compared over the same span). A changed value is outlined and listed under the inputs; **Use set-up values** returns the panel to the defaults. Changing the set-up later changes every panel without its own value.
 | Panel pictures and files | Media that belong to the whole panel, for example the layup or manufacturing photos. |
 
 The list shows **3PB ✓ / PS ✓** for the tests that have a curve, and 📎 with the number of linked files.
@@ -150,7 +152,7 @@ A marked peak is drawn filled. **The marked 1st peak replaces the automatic firs
 
 * **Combine with…** merges another panel into the selected one. Its 3PB or PS curve, media and notes move over,; a test left out of the correlation stays left out. This is for a panel whose 3PB and shear specimens were imported as two entries, for example `Panel_A` and `Panel_A_shear`. If both panels have a curve for the same test, the selected panel keeps its own curve.
 * The **All panels** card shows both tests of every panel side by side: 3PB stiffness, peak load and test/theory ratios, the perimeter shear first-peak load and its ratio, and the number of pictures, videos and files.
-* Each test is evaluated with the test set-up of its type in *Correlation with theory* (default: 3PB 275 mm × 400 mm span with a 25 mm pad, and a 25 mm punch in a 32 mm hole).
+* Each test is evaluated with the test set-up of its type in *Correlation with theory* (default: 3PB 275 mm × 400 mm span with a 25 mm pad, and a 25 mm punch in a 32 mm hole), with the panel's own fixture sizes where it has them.
 * **Per layup** averages the ratios of all panels of a layup:
 
   | Test result | Knock-down it gives |

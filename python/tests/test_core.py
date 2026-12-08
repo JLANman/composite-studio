@@ -349,25 +349,26 @@ def test_zone_layups_and_heights_migration():
 
 
 def test_tested_zone_scaling():
-    """Measured 3PB of a b_t wide specimen over L_t, scaled to panel height h at the SES span L (SES template scaling)."""
+    """Measured 3PB of a b_t wide specimen over L_t, scaled to panel height h and compared with the tubes at L_t."""
     from compstudio.core import fs
     z = dict(fs.DEFAULT_ZONES[2], perimeterShearReq=7500)
     k, P, E = 900.0, 9000.0, 9000.0 ** 2 / (2 * 900.0)
-    r = fs.tested_zone(z, 320, 500, dict(k=k, P=P, E=E), b_test=275, L_test=400, punch=8000)
-    sw, sl = 320 / 275, 400 / 500
-    assert r["values"]["EI"] == pytest.approx(k * 400 ** 3 / 48 * sw)
-    assert r["values"]["P"] == pytest.approx(P * sl * sw)
-    # a linear-elastic beam: the scaled energy equals P²/2k at the SES span
-    k_L = 48 * r["values"]["EI"] / 500 ** 3
-    assert r["values"]["E"] == pytest.approx(r["values"]["P"] ** 2 / (2 * k_L))
-    base = fs.baseline_3pt(z, 500)
-    assert r["ratios"]["EI"] == pytest.approx(r["values"]["EI"] / base["EI"]) and r["ratios"]["perimeter"] == pytest.approx(8000 / 7500)
+    r = fs.tested_zone(z, 320, dict(k=k, P=P, E=E), b_test=275, L_test=500, punch=8000)
+    sw = 320 / 275
+    assert r["span"] == 500
+    assert r["values"]["EI"] == pytest.approx(k * 500 ** 3 / 48 * sw)
+    assert r["values"]["P"] == pytest.approx(P * sw) and r["values"]["E"] == pytest.approx(E * sw)
+    base = fs.baseline_3pt(z, 500)  # the tubes over the panel's own test span
+    assert r["base"]["Pu"] == pytest.approx(base["Pu"])
+    assert r["ratios"]["strength"] == pytest.approx(P * sw / base["Pu"]) and r["ratios"]["perimeter"] == pytest.approx(8000 / 7500)
     assert r["pass_"] == all(v >= 1 for v in r["ratios"].values())
+    with pytest.raises(ValueError):
+        fs.tested_zone(z, 320, dict(k=k, P=P, E=E), L_test=0)
     # a missing perimeter-shear test leaves the result undecided unless something already fails
-    big = fs.tested_zone(z, 320, 400, dict(k=1e5, P=1e6, E=1e9))
+    big = fs.tested_zone(z, 320, dict(k=1e5, P=1e6, E=1e9))
     assert big["pass_"] is None and big["missing"] == ["perimeter"]
-    assert fs.tested_zone(z, 320, 400, dict(k=1.0, P=1.0, E=1.0))["pass_"] is False
-    assert fs.tested_zone(dict(z, perimeterShearReq=0), 320, 400, dict(k=1e5, P=1e6, E=1e9))["pass_"] is True
+    assert fs.tested_zone(z, 320, dict(k=1.0, P=1.0, E=1.0))["pass_"] is False
+    assert fs.tested_zone(dict(z, perimeterShearReq=0), 320, dict(k=1e5, P=1e6, E=1e9))["pass_"] is True
     # theory: one evaluation per height, EI ∝ height
     s = prj.sandwich_input(prj.default_project(), "sw-sis")
     e1, e2 = fs.evaluate_zone(z, s, 400, height=200), fs.evaluate_zone(z, s, 400, height=400)
@@ -386,9 +387,9 @@ def test_zone_energy_check_and_value():
     assert j65["energy_req"] == 65000 and j65["ratios"]["energy"] == pytest.approx(j65["panel"]["energy"] / 65000)
     off = fs.evaluate_zone(dict(z, energyCheck=False, energyReq=1e9), s, 400, height=320)
     assert off["ratios"]["energy"] is None and off["energy_req"] is None
-    t = fs.tested_zone(dict(z, energyCheck=False, perimeterShearReq=0), 320, 400, dict(k=1e5, P=1e6, E=1.0))
+    t = fs.tested_zone(dict(z, energyCheck=False, perimeterShearReq=0), 320, dict(k=1e5, P=1e6, E=1.0))
     assert t["pass_"] is True and t["ratios"]["energy"] is None  # a tiny measured energy no longer matters
-    assert fs.tested_zone(dict(z, energyReq=65, perimeterShearReq=0), 320, 400, dict(k=1e5, P=1e6, E=1.0))["pass_"] is False
+    assert fs.tested_zone(dict(z, energyReq=65, perimeterShearReq=0), 320, dict(k=1e5, P=1e6, E=1.0))["pass_"] is False
     m = prj.migrate(dict(prj.default_project(), fs=dict(prj.default_project()["fs"], zones=[
         {k: v for k, v in prj.default_project()["fs"]["zones"][2].items() if k not in ("energyCheck", "energyReq")}])))
     assert m["fs"]["zones"][0]["energyCheck"] is True and m["fs"]["zones"][0]["energyReq"] == 0
@@ -845,3 +846,31 @@ def test_combine_panels_keeps_peaks_and_moves_exclusions_with_the_curve():
     assert a["tests"]["ps"]["peaks"] == dict(p1=1, p2=None)
     assert not tp.is_excluded(p, a, "3pb") and tp.is_excluded(p, a, "ps")
     assert b["id"] not in sum(tp.corr_settings(p)["exclude"].values(), [])
+
+
+def test_panel_fixture_overrides_span():
+    """A panel can have its own support span: its theory and SES check use it, other panels keep the set-up's."""
+    from compstudio import testpanels as tp
+    from compstudio.ui.pages import fs as fsp
+    p = prj.default_project()
+    pa, pb = tp.new_panel("A", "sw-sis"), tp.new_panel("B", "sw-sis")
+    p["panels"] = [pa, pb]
+    tp.set_panel_fixture(p, pa, "3pb", "L", 500)
+    assert tp.setup_for(p, pa, "3pb")["params"]["L"] == 500 and tp.setup_for(p, pb, "3pb")["params"]["L"] == 400
+    tp.set_panel_fixture(p, pa, "3pb", "L", 400)  # equal to the set-up: the panel's own value goes
+    assert "fixture" not in pa["tests"]["3pb"]
+    tp.set_panel_fixture(p, pa, "3pb", "L", 500)
+    with pytest.raises(ValueError):
+        tp.set_panel_fixture(p, pa, "3pb", "b", -1)
+    tp.corr_settings(p)["setup"]["3pb"]["params"]["L"] = 350  # the default changes, the panel's own value stays
+    assert tp.panel_fixture(p, pa, "3pb")["L"] == 500 and tp.panel_fixture(p, pb, "3pb")["L"] == 350
+    # SES: theory at the SES span, a tested panel at its own span
+    d = np.linspace(0, 10, 200)
+    for pn in (pa, pb):
+        pn["tests"]["3pb"]["curve"] = dict(d=list(d), P=list(np.minimum(900 * d, 6000.0)))
+    z = p["fs"]["zones"][0]
+    z["layups"] = [prj.new_layup("sw-sis", 0.1, None, "", [300.0])]
+    rows = fsp.ses_rows(p)
+    spans = {(r["basis"], r["panel"]["name"] if r["panel"] else None): r["ev"]["span"] for r in rows if r["ev"]}
+    assert spans[("theory", None)] == p["fs"]["span"]
+    assert spans[("test", "A")] == 500 and spans[("test", "B")] == 350

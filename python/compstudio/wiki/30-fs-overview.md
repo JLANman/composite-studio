@@ -42,11 +42,13 @@ The comparison is made at equal span, so the result is independent of the span f
 5. Use the **optimiser** to minimise areal mass for a zone, panel and height.
 6. **Export CSV** of the summary for your SES and design report.
 
-**Tested panels at another height.** The 3-point bend specimen (width $b_t$, span $L_t$ from the *Test data* set-up) is scaled to the panel height $h$ at the SES span $L$ as in the SES template:
+**Spans.** Theory rows are compared at the SES span $L$ (*Settings*). Each tested panel is compared at **its own test span** $L_t$: the span of its 3-point bend test on the *Test data* page (by default the *Test set-up* span, or the panel's own value). The baseline tubes are evaluated over the same span $L_t$, so the test is compared like for like and no span scaling is needed. The results table shows the span of every row, and in the chart the requirement lines become one short line per bar when the spans differ.
 
-$$EI = \frac{k\,L_t^3}{48}\cdot\frac{h}{b_t},\qquad P = P_t\,\frac{L_t}{L}\cdot\frac{h}{b_t},\qquad E = E_t\,\frac{h}{b_t}\cdot\frac{L}{L_t}$$
+**Tested panels at another height.** The 3-point bend specimen (width $b_t$) is scaled from its width to the panel height $h$:
 
-with $k$ the measured stiffness, $P_t$ the maximum load and $E_t$ the energy to the maximum load. Perimeter shear uses the measured first peak of the PS test directly.
+$$EI = \frac{k\,L_t^3}{48}\cdot\frac{h}{b_t},\qquad P = P_t\cdot\frac{h}{b_t},\qquad E = E_t\cdot\frac{h}{b_t}$$
+
+with $k$ the measured stiffness, $P_t$ the maximum load and $E_t$ the energy to the maximum load, compared with the tubes' $EI$, $P_u(L_t)$ and energy $\tfrac12 P_u^2/k_{tubes}(L_t)$ (or the zone's fixed energy). Perimeter shear uses the measured first peak of the PS test directly.
 
 ## Typical monocoque layups (starting points, not recommendations)
 

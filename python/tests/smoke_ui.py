@@ -69,6 +69,20 @@ for _g, pages in NAV:
                 page.tabs.setCurrentIndex(0)
                 page._do_refresh()
             if key == "testdata":
+                # support span on the 3PB card = the current panel's own span; the set-up at the bottom is the default
+                page.example(); page._do_refresh()
+                _pn, _L = page.cur(), page.tw["3pb"]["fix"]["L"]
+                _L.set(350); _L.value.emit(350.0); page._do_refresh()
+                _su = tp_mod.corr_settings(page.store.p)["setup"]["3pb"]["params"]
+                if tp_mod.setup_for(page.store.p, _pn, "3pb")["params"]["L"] != 350 or _su["L"] != 400:
+                    errors.append("testdata: per-panel support span not applied")
+                page.corr.su["3pb"]["L"].set(420); page.corr.su["3pb"]["L"].value.emit(420.0); page._do_refresh()
+                if _L.get() != 350 or "Own values" not in page.tw["3pb"]["fixnote"].text():
+                    errors.append("testdata: panel's own span lost when the set-up changes")
+                page._reset_fixture("3pb"); page._do_refresh()
+                if _L.get() != 420 or "fixture" in _pn["tests"]["3pb"]:
+                    errors.append("testdata: 'Use set-up values' did not reset the panel span")
+                page.corr.su["3pb"]["L"].set(400); page.corr.su["3pb"]["L"].value.emit(400.0); page._do_refresh()
                 from PySide6.QtTest import QTest
                 # perimeter shear peaks: click a parsed point as 1st peak, export the chart
                 page.example(); page._do_refresh()
@@ -214,11 +228,12 @@ for _g, pages in NAV:
                     page._do_refresh(); page.lt.selectRow(0); page._fill_tests()
                     if page.tests_box.count() == 0:
                         errors.append("fs_zones: no tested panels listed")
-                    if not any(r[3].startswith("Test: ") for r in page.rows):
+                    from compstudio.ui.pages.fs import RESULT_HEAD as _RH; _bi = _RH.index("Basis")
+                    if not any(r[_bi].startswith("Test: ") for r in page.rows):
                         errors.append("fs_zones: no tested-panel result rows")
-                    n_test = sum(r[3].startswith("Test: ") for r in page.rows)
+                    n_test = sum(r[_bi].startswith("Test: ") for r in page.rows)
                     page._set_tests([]); page._do_refresh()
-                    if sum(r[3].startswith("Test: ") for r in page.rows) >= n_test:
+                    if sum(r[_bi].startswith("Test: ") for r in page.rows) >= n_test:
                         errors.append("fs_zones: 'Theory only' kept the tested rows")
                     page._set_tests(None); page._do_refresh()
                     page.chart_zone.set(page._zone()["id"]); page._zone_chart()

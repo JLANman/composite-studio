@@ -15,6 +15,11 @@ from ..core import testdata as td
 from .common import C, PALETTE, Combo, Flow, Num, PlotView, Row, Table, button, card, exportable, fmt, layout, note, tabs, vbox
 
 
+# fixture inputs per test type (also shown on the test cards of the Test data page)
+FIXTURE = {"3pb": [("L", "Support span L", "mm"), ("b", "Specimen width b", "mm"), ("pad", "Loading pad length", "mm")],
+           "ps": [("dPunch", "Punch Ø", "mm"), ("dSupport", "Support hole Ø", "mm")]}
+
+
 class CorrelationPanel(QWidget):
     """Correlation with theory, embedded at the bottom of the Test data page: measured vs theoretical stiffness, failure
     load and energy absorption of every tested panel (3-point bend and perimeter shear), the test/theory ratios fitted
@@ -58,8 +63,7 @@ class CorrelationPanel(QWidget):
     def build(self):
         self.su = {}
         boxes = []
-        fixture = {"3pb": [("b", "Specimen width b", "mm"), ("L", "Span L", "mm"), ("pad", "Loading pad length", "mm")],
-                   "ps": [("dPunch", "Punch Ø", "mm"), ("dSupport", "Support hole Ø", "mm")]}
+        fixture = FIXTURE
         for typ, lbl in tp.PANEL_TESTS.items():
             f = Flow(4)
             w = {k: f.add(l, Num(0), u) for k, l, u in fixture[typ]}
@@ -76,7 +80,7 @@ class CorrelationPanel(QWidget):
             boxes += [note(f"<b>{lbl}</b>"), f]
         self.fit = Combo(list(td.FIT_KINDS.items()), "linear", width=240)
         self.fit.picked.connect(self._save_fit)
-        self.add(card("Test set-up — the same for all panels", *boxes,
+        self.add(card("Test set-up — default for all panels (a panel can have its own fixture sizes on its test card)", *boxes,
                       Row(note("Fit of test / theory through the total skin thickness"), self.fit),
                       note("3PB theory: δ = PL³/48D + PL/4U, failure = lowest of face strength, core shear, wrinkling, dimpling, crimping and "
                            "indentation under the pad. Perimeter shear theory: P = π·D_punch·t·τ_punch of the loaded (outer) skin; its stiffness is "

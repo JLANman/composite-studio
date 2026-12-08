@@ -51,9 +51,9 @@ def _measured(p, pn, typ):
 
 def ses_rows(p):
     """One entry per zone × layup × panel height: the theory result (with the layup's kd) and one result per ticked
-    tested panel (measured values scaled to the height, no kd). Entries: dict(zone, layup, height, basis, panel, ev, err)."""
+    tested panel (measured values scaled to the height, no kd, compared with the tubes at the panel's own test span).
+    Entries: dict(zone, layup, height, basis, panel, ev, err)."""
     fs_ = p["fs"]
-    b3 = tp.corr_settings(p)["setup"]["3pb"]["params"]
     out = []
     for z in fs_["zones"]:
         for lay in z["layups"]:
@@ -72,7 +72,8 @@ def ses_rows(p):
                 for pn in tested:
                     (r3, e3), (rps, eps) = meas[pn["id"]]["3pb"], meas[pn["id"]]["ps"]
                     try:
-                        ev = tested_zone(z, h, fs_["span"], r3, float(b3.get("b", 275)), float(b3.get("L", 400)), rps["P"] if rps else None)
+                        b3 = tp.panel_fixture(p, pn, "3pb")
+                        ev = tested_zone(z, h, r3, float(b3.get("b", 275)), float(b3.get("L", 400)), rps["P"] if rps else None)
                         out.append(dict(zone=z, layup=lay, height=h, basis="test", panel=pn, ev=ev, err="; ".join(x for x in (e3, eps) if x) or None))
                     except Exception as e:
                         out.append(dict(zone=z, layup=lay, height=h, basis="test", panel=pn, ev=None, err=str(e)))
@@ -103,7 +104,7 @@ def verdict(ok):
     return ("PASS", "ok") if ok is True else (("FAIL", "bad") if ok is False else ("not decided", "muted"))
 
 
-RESULT_HEAD = ["Zone", "Sandwich panel", "Height mm", "Basis", "Result", "EI ratio", "Strength ratio", "Energy ratio", "Perimeter ratio",
+RESULT_HEAD = ["Zone", "Sandwich panel", "Height mm", "Span mm", "Basis", "Result", "EI ratio", "Strength ratio", "Energy ratio", "Perimeter ratio",
                "EI panel N·m²", "EI tubes N·m²", "P fail panel N", "P UTS tubes N", "Energy panel J", "Energy req. J", "Perimeter panel N",
                "Note", "kg/m²", "Mass kg"]
 
@@ -320,9 +321,11 @@ class ZonesPage(Page):
             if not self._filling:
                 self._fill_tests()
         b3 = tp.corr_settings(p)["setup"]["3pb"]["params"]
-        self.setup_note.setText(f"Tested panels are scaled from the 3-point bend set-up of the Test data page (specimen width "
-                                f"{b3.get('b', 275):g} mm, span {b3.get('L', 400):g} mm) to each panel height h at the SES span L: "
-                                "EI = k·L_test³/48 · h/b, P = P_test · (L_test/L) · h/b, energy = E_test · (h/b) · (L/L_test). "
+        self.setup_note.setText(f"<b>Theory</b> rows are compared at the SES span ({p['fs']['span']:g} mm). <b>Tested</b> panels are compared "
+                                "at their own 3-point bend span L_test (set per panel on the Test data page; default "
+                                f"{b3.get('L', 400):g} mm, specimen width {b3.get('b', 275):g} mm): the baseline tubes are evaluated over "
+                                "the same span, and the specimen is scaled from its width b to each panel height h: "
+                                "EI = k·L_test³/48 · h/b, P = P_test · h/b, energy = E_test · h/b. "
                                 "Perimeter shear uses the measured first peak of the PS test.")
         rows_ = ses_rows(p)
         self.ev = rows_
@@ -349,7 +352,7 @@ class ZonesPage(Page):
             basis = "Theory (kd)" if r["basis"] == "theory" else f"Test: {r['panel']['name']}"
             h = fmt(r["height"]) if r["height"] is not None else "—"
             if not e:
-                out.append([z["name"], lname, h, basis, (r["err"], "bad")] + [""] * (len(RESULT_HEAD) - 5))
+                out.append([z["name"], lname, h, "—", basis, (r["err"], "bad")] + [""] * (len(RESULT_HEAD) - 6))
                 continue
             q = e["ratios"]
             ratios = [ratio_cell(q["EI"]), ratio_cell(q["strength"]), ratio_cell(q["energy"]), ratio_cell(q["perimeter"])]
@@ -365,9 +368,10 @@ class ZonesPage(Page):
                 miss = ("not tested: " + ", ".join(e["missing"])) if e["missing"] else ""
                 vals = [f_(v["EI"], 1e6), fmt(b["EI"] / 1e6), f_(v["P"]), fmt(b["Pu"]), f_(v["E"], 1000), ereq, f_(v["Pps"]),
                         "; ".join(x for x in (miss, r["err"] or "") if x), "", ""]
-            out.append([z["name"], lname, h, basis, verdict(e["pass_"])] + ratios + vals)
+            out.append([z["name"], lname, h, fmt(e["span"]), basis, verdict(e["pass_"])] + ratios + vals)
             if z.get("enabled") and lay.get("enabled", True):
-                plot_rows.append((f"{z['name']}<br>{names.get(lay['sandwich'], lay['sandwich'])[:24]} · {r['height']:g} mm<br>{basis[:28]}", q))
+                plot_rows.append((f"{z['name']}<br>{names.get(lay['sandwich'], lay['sandwich'])[:24]} · {r['height']:g} mm<br>{basis[:28]}"
+                                  + ("" if r["basis"] == "theory" else f" · L {e['span']:g}"), q))
         self.rows = out
         self.res.set_rows(out, RESULT_HEAD)
         labels = [l for l, _q in plot_rows]
@@ -393,6 +397,7 @@ class ZonesPage(Page):
             pname = r["panel"]["name"] if r["panel"] else ""
             pname = pname if len(pname) <= 18 else "…" + pname[-17:]  # keep the end: names often differ only in their number
             basis = "Theory (kd)<br> " if r["basis"] == "theory" else f"Test:<br>{pname}"
+            basis += f"<br>L {r['ev']['span']:g} mm"
             sw = names.get(lay["sandwich"], lay["sandwich"]).split(" — ")[0][:20]
             lab = f"{sw}{off}<br>{r['height']:g} mm<br>{basis}"
             while lab in labels:  # equal category names would be drawn as one bar
@@ -406,13 +411,15 @@ class ZonesPage(Page):
                 return dict(EI=e["panel"]["EI"], strength=e["panel"]["Pfail"], energy=e["panel"]["energy"], perimeter=e["Pps"])[k]
             return dict(EI=e["values"]["EI"], strength=e["values"]["P"], energy=e["values"]["E"], perimeter=e["values"]["Pps"])[k]
 
-        base = rows_[0]["ev"]["base"] if rows_ else None
-        e_req = rows_[0]["ev"].get("energy_req") if rows_ else None
-        crit = [("EI", "Flexural rigidity EI [N·m²]", 1e6, base and base["EI"], "tubes"),
-                ("strength", "Failure load [kN]", 1e3, base and base["Pu"], "tubes at UTS"),
-                ("energy", "Energy absorption [J]", 1e3, e_req,
-                 ("required" if z and float(z.get("energyReq") or 0) > 0 else "tubes ½·Pu²/k")),
-                ("perimeter", "Perimeter shear [kN]", 1e3, (z or {}).get("perimeterShearReq") or None, "requirement")]
+        # requirement of each bar: the tubes depend on the span, which differs between theory (SES span) and tested panels
+        pshear = (z or {}).get("perimeterShearReq") or None
+        reqs = dict(EI=[r["ev"]["base"]["EI"] for r in rows_], strength=[r["ev"]["base"]["Pu"] for r in rows_],
+                    energy=[r["ev"].get("energy_req") for r in rows_], perimeter=[pshear for _r in rows_])
+        spans = [r["ev"]["span"] for r in rows_]  # mm
+        crit = [("EI", "Flexural rigidity EI [N·m²]", 1e6, "tubes"),
+                ("strength", "Failure load [kN]", 1e3, "tubes at UTS"),
+                ("energy", "Energy absorption [J]", 1e3, ("required" if z and float(z.get("energyReq") or 0) > 0 else "tubes ½·Pu²/k")),
+                ("perimeter", "Perimeter shear [kN]", 1e3, "requirement")]
         n = len(crit)
         gap = 0.05
         hgt = (1 - gap * (n - 1)) / n
@@ -420,23 +427,34 @@ class ZonesPage(Page):
         lay_ = layout(None, None, None, legend=False, margin=dict(t=30, b=70, l=70, r=150),
                       xaxis=dict(tickangle=0, automargin=True, anchor=f"y{n}"))
         data, shapes, ann = [], [], []
-        for i, (k, title, unit, req, req_name) in enumerate(crit):
+        for i, (k, title, unit, req_name) in enumerate(crit):
+            rq = reqs[k]
+            req = rq[0] if rq and all(x is not None for x in rq) else None
             yname = "y" if i == 0 else f"y{i + 1}"
             top = 1 - i * (hgt + gap)
             lay_["yaxis" if i == 0 else f"yaxis{i + 1}"] = dict(domain=[top - hgt, top], anchor="x", rangemode="tozero", **ax)
             ys = [None if val(r, k) is None else val(r, k) / unit for r in rows_]
-            cols = [C["muted"] if (y is None or req is None) else (C["ok"] if y * unit >= req else C["bad"]) for y in ys]
+            cols = [C["muted"] if (y is None or q is None) else (C["ok"] if y * unit >= q else C["bad"]) for y, q in zip(ys, rq)]
             data.append(dict(type="bar", x=labels, y=ys, yaxis=yname, name=title, marker=dict(
                 color=cols, pattern=dict(shape=["/" if t else "" for t in tested], fillmode="overlay", fgcolor="rgba(0,0,0,0.5)", solidity=0.3)),
                 hovertemplate=f"{title}: %{{y:.4g}}<extra>%{{x}}</extra>"))
             ann.append(dict(xref="paper", yref="paper", x=0, y=top, xanchor="left", yanchor="bottom", showarrow=False,
                             text=f"<b>{title}</b>" + ("" if req is not None else "  — not checked in this zone"),
                             font=dict(color=C["text"] if req is not None else C["muted"])))
-            if req is not None:
-                shapes.append(dict(type="line", xref="paper", x0=0, x1=1, yref=yname, y0=req / unit, y1=req / unit,
-                                   line=dict(color=C["bad"], dash="dash", width=2)))
+            if req is None:
+                continue
+            line = dict(color=C["bad"], dash="dash", width=2)
+            if all(abs(x - req) <= 1e-9 * max(abs(req), 1.0) for x in rq):  # one requirement for the whole zone
+                shapes.append(dict(type="line", xref="paper", x0=0, x1=1, yref=yname, y0=req / unit, y1=req / unit, line=line))
                 ann.append(dict(xref="paper", x=1, xanchor="left", yref=yname, y=req / unit, showarrow=False,
                                 text=f" {fmt(req / unit)}<br> {req_name}", font=dict(color=C["bad"], size=10), align="left"))
+                continue
+            for j, (q, L) in enumerate(zip(rq, spans)):  # spans differ: a requirement segment, with its value, over each bar
+                shapes.append(dict(type="line", xref="x", x0=j - 0.45, x1=j + 0.45, yref=yname, y0=q / unit, y1=q / unit, line=line))
+                ann.append(dict(xref="x", x=j + 0.44, xanchor="right", yref=yname, y=q / unit, yanchor="bottom", showarrow=False,
+                                text=f"{fmt(q / unit)} @ L {L:g}", font=dict(color=C["bad"], size=10), bgcolor="rgba(19,22,28,0.85)"))
+            ann.append(dict(xref="paper", x=1, xanchor="left", yref=yname, y=max(rq) / unit, showarrow=False,
+                            text=f" {req_name}<br> (per span)", font=dict(color=C["bad"], size=10), align="left"))
         for l, v in zip(labels, verdicts):
             ann.append(dict(x=l, y=1.0, yref="paper", yanchor="bottom", text=v, showarrow=False, yshift=14,
                             font=dict(color=C["ok"] if v == "PASS" else (C["bad"] if v == "FAIL" else C["muted"]))))

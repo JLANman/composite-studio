@@ -328,10 +328,41 @@ def corr_settings(p: dict) -> dict:
     return c
 
 
+def panel_fixture_overrides(pn: dict, typ: str) -> dict:
+    """The panel's own fixture sizes for a test type (e.g. its support span), overriding the project's set-up."""
+    t = (pn.get("tests") or {}).get(typ) or {}
+    fx = t.get("fixture")
+    return {k: float(v) for k, v in fx.items() if isinstance(v, (int, float))} if isinstance(fx, dict) else {}
+
+
+def panel_fixture(p: dict, pn: dict, typ: str) -> dict:
+    """Effective fixture sizes of a panel's test: the project's set-up with the panel's own overrides."""
+    return {**corr_settings(p)["setup"][typ]["params"], **panel_fixture_overrides(pn, typ)}
+
+
+def set_panel_fixture(p: dict, pn: dict, typ: str, key: str, value):
+    """Set one fixture size of a panel's test; a value equal to the project's set-up (or None) removes the override."""
+    t = pn["tests"][typ]
+    fx = dict(panel_fixture_overrides(pn, typ))
+    default = corr_settings(p)["setup"][typ]["params"].get(key)
+    if value is None or (default is not None and abs(float(value) - float(default)) < 1e-9):
+        fx.pop(key, None)
+    else:
+        if float(value) <= 0:
+            raise ValueError("Fixture dimensions must be > 0 mm")
+        fx[key] = float(value)
+    if fx:
+        t["fixture"] = fx
+    else:
+        t.pop("fixture", None)
+
+
 def setup_for(p: dict, pn: dict, typ: str) -> dict:
-    """Test set-up of a panel's test: the project's set-up for that test type with the panel's own layup."""
-    s = corr_settings(p)["setup"][typ]
-    return dict(copy.deepcopy(s), type=typ, name=f"{PANEL_TESTS[typ]} set-up", sandwich=pn.get("sandwich"))
+    """Test set-up of a panel's test: the project's set-up for that test type with the panel's own layup and its own
+    fixture sizes where it has them (e.g. a different support span)."""
+    s = copy.deepcopy(corr_settings(p)["setup"][typ])
+    s["params"] = panel_fixture(p, pn, typ)
+    return dict(s, type=typ, name=f"{PANEL_TESTS[typ]} set-up", sandwich=pn.get("sandwich"))
 
 
 def is_excluded(p: dict, pn: dict, typ: str) -> bool:
