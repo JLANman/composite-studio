@@ -13,3 +13,9 @@ The structural tools turn a laminate or sandwich **section** into component-leve
 **Shared conventions.** Safety factors are coloured green (≥ 1.5), amber (1.0–1.5) and red (< 1). Resultants reported by the plate (M at the critical point) can be entered in *Laminate analysis* for a ply-by-ply check.
 
 **Assumptions.** Linear elastic, small deflection, no imperfections (apart from the tube knock-down factors), no thermal loads in the plate solver.
+
+## Further reading
+
+* Kollár, L. P., Springer, G. S. (2003). *Mechanics of Composite Structures*. Cambridge University Press.
+* Kassapoglou, C. (2013). *Design and Analysis of Composite Structures: With Applications to Aerospace Structures*, 2nd ed. Wiley.
+* Whitney, J. M. (1987). *Structural Analysis of Laminated Anisotropic Plates*. Technomic.

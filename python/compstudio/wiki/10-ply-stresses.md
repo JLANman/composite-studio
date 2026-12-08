@@ -8,3 +8,8 @@ $$\boldsymbol\sigma_{12} = \mathbf T_\sigma\,\boldsymbol\sigma_{xy},\qquad \math
 Strain is continuous through the thickness (linear in z), but **stress jumps** at ply interfaces because the stiffness changes. In bending the outer plies see the largest strain, so check them first.
 
 Export the table as CSV for reports.
+
+## Further reading
+
+* Jones, R. M. (1999). *Mechanics of Composite Materials*, 2nd ed. Taylor & Francis.
+* Daniel, I. M., Ishai, O. (2006). *Engineering Mechanics of Composite Materials*, 2nd ed. Oxford University Press.

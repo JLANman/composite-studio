@@ -12,11 +12,11 @@ Composite Studio is a desktop design suite for composite laminates and sandwich 
 5. **3D failure bodies**: ply failure surfaces in (σ1, σ2, τ12) and laminate first-ply failure bodies in any three force/moment resultants.
 6. **Structures**: plate (buckling / deflection / vibration, with 3D mode shapes), beam & column, sandwich panel, tube.
 7. **Joints**: open hole, bolted joint, bonded joint.
-8. **Formula Student**: zone-by-zone SES equivalency against baseline steel tubes, several layups per SES zone, a **simplified monocoque** model (3D tub, mass, torsional and bending stiffness, zone areas), **test correlation** of measured 3-point bend and perimeter shear stiffness, failure load and energy against theory, fitted through the skin thickness, with knock-downs, inserts and a minimum-mass optimiser.
+8. **Formula Student**: zone-by-zone SES equivalency against baseline steel tubes, several sandwich panels and panel heights per SES zone with a pass / fail for the theory and for every tested panel, **test correlation** of measured 3-point bend and perimeter shear stiffness, failure load and energy against theory, fitted through the skin thickness, with knock-downs, inserts and a minimum-mass optimiser.
 
 ## Projects
 
-*File → Save* writes everything (materials, laminates, sandwiches, FS zones, monocoque, test data) into one **`.pfoerd`** file. The app also autosaves the working project between sessions (`%APPDATA%\CompositeStudio\autosave.pfoerd`).
+*File → Save* writes everything (materials, laminates, sandwiches, FS zones, test data) into one **`.pfoerd`** file. The app also autosaves the working project between sessions (`%APPDATA%\CompositeStudio\autosave.pfoerd`).
 
 **The .pfoerd format.** The file starts with the text line `PFOERD/1`, which names the format and its version. The rest is the project as gzip-compressed JSON, so files are about a quarter of the old size, and the gzip checksum catches a damaged or incomplete file. A file is written to a temporary name first and then renamed, so a crash during saving cannot leave a half-written project.
 

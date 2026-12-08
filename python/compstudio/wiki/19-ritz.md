@@ -20,3 +20,9 @@ Natural conditions (moments and shear forces) are satisfied approximately by ene
 **Convergence.** With *Convergence check* on, the problem is re-solved with $n+2$ terms per direction and flagged if the result changes by more than 1 %. Seven terms are usually enough for the fundamental mode at aspect ratios up to 2. Increase the count for long plates, high modes or strong D16/D26 coupling.
 
 **Rigid-body check.** A plate with no clamped edge and fewer than two opposite supported edges is rejected, because K would be singular.
+
+## Further reading
+
+* Ritz, W. (1909). Über eine neue Methode zur Lösung gewisser Variationsprobleme der mathematischen Physik. *Journal für die reine und angewandte Mathematik*, 135, 1–61.
+* Whitney, J. M. (1987). *Structural Analysis of Laminated Anisotropic Plates*. Technomic.
+* Leissa, A. W. (1969). *Vibration of Plates*. NASA SP-160.

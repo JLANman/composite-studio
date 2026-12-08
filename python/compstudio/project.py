@@ -15,7 +15,6 @@ from pathlib import Path
 from .core import materials as mats
 from .core.clt import build_laminate, parse_layup, resolve_layers
 from .core.fs import DEFAULT_ZONES
-from .core.monocoque import default_monocoque, migrate_monocoque
 from .core.sandwich import SandwichInput, sandwich_props
 from . import testpanels
 
@@ -39,9 +38,9 @@ def default_project() -> dict:
     zones = []
     for z in DEFAULT_ZONES:
         z = copy.deepcopy(z)
-        area = z.pop("areaM2")
+        area, h = z.pop("areaM2"), z.pop("heightMm")
         z.update(enabled=True,
-                 layups=[new_layup(zsw.get(z["id"], "sw-gen"), area)])
+                 layups=[new_layup(zsw.get(z["id"], "sw-gen"), area, heights=[h])])
         zones.append(z)
     return dict(
         version=VERSION, name="Untitled project",
@@ -51,16 +50,20 @@ def default_project() -> dict:
         laminates=[qi, so, si, sud], sandwiches=sw,
         fs=dict(span=400, specimenWidth=275, punch=25, perimeterMode="minSkin", zones=zones,
                 rulesNote="Defaults reflect commonly used FSAE/FS SES values. Verify every number against the current season rulebook and the official SES template."),
-        monocoque=default_monocoque(),
         tests=[],
         panels=[],
         activeLaminate="lam-qi",
     )
 
 
-def new_layup(sandwich: str, area: float = 0.0, kd=None, source="manual") -> dict:
-    return dict(id=mats.uid("lay"), sandwich=sandwich, areaM2=float(area), kd=dict(kd or dict(stiffness=1.0, strength=1.0, perimeter=1.0)), enabled=True,
-                source=source)
+def new_layup(sandwich: str, area: float = 0.0, kd=None, source="manual", heights=None) -> dict:
+    """One sandwich panel used in an SES zone.
+
+    heights: panel heights [mm] that replace the baseline tubes (one result row per height).
+    testPanels: None = every non-excluded tested panel of this sandwich, [] = theory only, else the ids of the chosen test panels.
+    """
+    return dict(id=mats.uid("lay"), sandwich=sandwich, heights=[float(h) for h in (heights or [320.0])], areaM2=float(area),
+                kd=dict(kd or dict(stiffness=1.0, strength=1.0, perimeter=1.0)), enabled=True, source=source, testPanels=None)
 
 
 def migrate_zone(z: dict) -> dict:
@@ -68,11 +71,14 @@ def migrate_zone(z: dict) -> dict:
         t = z.pop("tube")
         z["od"], z["wall"] = t["od"], t["wall"]
     z.setdefault("enabled", True)
+    z.setdefault("energyCheck", True)  # energy criterion: on, compared with the baseline tubes (energyReq 0) as before
+    z.setdefault("energyReq", 0.0)
     z.pop("aliases", None)
     for k in ("baseI", "baseA", "minEnergy"):  # rule overrides, no longer used
         z.pop(k, None)
     if not z.get("layups"):
-        z["layups"] = [new_layup(z.get("sandwich", "sw-gen"), z.get("areaM2", 0.0), z.get("kd"))]
+        z["layups"] = [new_layup(z.get("sandwich", "sw-gen"), z.get("areaM2", 0.0), z.get("kd"),
+                                 heights=[z["heightMm"]] if z.get("heightMm") else None)]
     for k in ("sandwich", "kd", "areaM2"):
         z.pop(k, None)
     for l in z["layups"]:
@@ -81,21 +87,11 @@ def migrate_zone(z: dict) -> dict:
         l.setdefault("enabled", True)
         l.setdefault("source", "manual")
         l.setdefault("areaM2", 0.0)
+        if not l.get("heights"):
+            l["heights"] = [float(z.get("heightMm", 320.0))]
+        l.setdefault("testPanels", None)
+    z.pop("heightMm", None)  # the panel height now belongs to each layup
     return z
-
-
-def apply_zone_areas(p: dict, by_zone_sw: dict, source: str) -> list[str]:
-    """Replace the layups of every zone found in by_zone_sw {(zone, sandwich): {area}} — knock-downs are kept per sandwich."""
-    changed = []
-    for z in p["fs"]["zones"]:
-        items = [(sw, v["area"]) for (zid, sw), v in by_zone_sw.items() if zid == z["id"]]
-        if not items:
-            continue
-        old = {l["sandwich"]: l for l in z["layups"]}
-        z["layups"] = [dict(old[sw], areaM2=round(float(a), 4), source=source) if sw in old else new_layup(sw, round(float(a), 4), source=source)
-                       for sw, a in sorted(items, key=lambda t: -t[1])]
-        changed.append(z["name"])
-    return changed
 
 
 def migrate(p: dict) -> dict:
@@ -133,7 +129,7 @@ def migrate(p: dict) -> dict:
     out.pop("geometry", None)  # CAD import was removed
     for s in out.get("sandwiches", []):
         s.setdefault("tag", "")
-    out["monocoque"] = {**default_monocoque(), **migrate_monocoque(dict(p["monocoque"]))} if p.get("monocoque") else base["monocoque"]
+    out.pop("monocoque", None)  # the simplified monocoque was removed
     out.setdefault("tests", [])
     out.setdefault("panels", [])
     testpanels.migrate_tests(out)  # 3pb / ps specimens → test panels

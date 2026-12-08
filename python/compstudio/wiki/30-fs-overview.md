@@ -24,17 +24,29 @@ The SES zones page compares each layup with the baseline **only from your inputs
 
 The default zones are only starting values. For reference, FS Rules 2027 give the baseline as a minimum section (T 3.2.1 Table 2: I = 8509 mm⁴ and A = 119 mm² for impact structures and the front bulkhead, I = 6695 mm⁴ and A = 91 mm² for the front bulkhead support and main hoop bracing supports), the side impact vertical wall up to 320 mm as two tubes, and perimeter shear of 4 kN (front bulkhead support), 7.5 kN (side impact) and a 1.5 mm steel plate (front bulkhead). The *Assumptions & rules* page lists these values; check them yourself, for example the laminate rules T 3.5.3, T 3.5.4 and T 3.5.8 and the 65 J energy of T 3.15.4.
 
-**Energy.** The tube energy is elastic up to the UTS load, $\tfrac12P_u^2/k$. The official SES counts more energy for the tubes, so the energy ratio here is not the SES ratio.
+**Energy.** Optional per zone (*Energy check*): compared with a fixed value when *Energy req.* is set, otherwise with the tubes, whose energy is elastic up to the UTS load, $\tfrac12P_u^2/k$. The official SES counts more energy for the tubes, so the energy ratio here is not the SES ratio.
 
 The comparison is made at equal span, so the result is independent of the span for EI, and nearly so for strength.
 
 ## Workflow in the app
 
-1. **Zones table.** Set the tube OD × wall, tube count, panel height and perimeter shear requirement of each zone, then list the **layups** used in it (one or more sandwich panels, each with its area and knock-downs). Areas per zone and layup can come from the simplified monocoque (wiki 35).
-2. Read the **EI, strength, energy and perimeter ratios** for every layup. All must be ≥ 1. A zone passes only if **every** layup in it passes: each layup is checked on its own against the full baseline, which is the conservative reading of the SES.
-3. **Test** the panels and import the curves on the *Test data* page and compare them in its *Correlation with theory* section (wiki 36, 37); apply the stiffness/strength knock-downs to the layups that use that panel so the SES values are test-backed.
-4. Use the **optimiser** to minimise areal mass per zone.
-5. **Export CSV** of the summary for your SES and design report.
+1. **Zones table.** Set the tube OD × wall, tube count and perimeter shear requirement of each zone (the baseline). **Energy check** switches the energy-absorption criterion on or off for the zone; **Energy req. [J]** is the energy the panel must absorb up to failure (e.g. 65 J for the side impact structure, T 3.15.4). Leave it at 0 to compare with the energy of the baseline tubes, ½·Pu²/k.
+2. **Sandwich panels of the zone.** Add one or more panels. For each one:
+   1. pick the **sandwich panel**. The list shows how many tested panels (with a 3PB or PS curve on the *Test data* page) each sandwich has; a sandwich without test data is checked by theory only;
+   2. enter one or more **panel heights** (e.g. `275; 320`). Every height gets its own result rows;
+   3. tick the **tested panels** to check. By default all tested panels of that sandwich are ticked, except those excluded from the correlation. *Theory only* unticks all of them.
+   Area and knock-downs kd are per panel; the area only sets the mass.
+3. Read the **pass / fail** table. There is one row per zone × panel × height for the **theory** (laminate and core data with the panel's kd) and one row per **ticked tested panel** (measured, no kd). EI, strength, energy and perimeter ratios must all be ≥ 1. A tested row is *not decided* when a required test is missing (e.g. no perimeter shear curve), unless another ratio already fails.
+4. A zone passes the theory only if **every** enabled panel and height passes, and passes the tests only if every tested row passes.
+   The **Panels by zone** chart shows one plot per criterion (EI, failure load, energy, perimeter shear) with its requirement as a dashed line.
+5. Use the **optimiser** to minimise areal mass for a zone, panel and height.
+6. **Export CSV** of the summary for your SES and design report.
+
+**Tested panels at another height.** The 3-point bend specimen (width $b_t$, span $L_t$ from the *Test data* set-up) is scaled to the panel height $h$ at the SES span $L$ as in the SES template:
+
+$$EI = \frac{k\,L_t^3}{48}\cdot\frac{h}{b_t},\qquad P = P_t\,\frac{L_t}{L}\cdot\frac{h}{b_t},\qquad E = E_t\,\frac{h}{b_t}\cdot\frac{L}{L_t}$$
+
+with $k$ the measured stiffness, $P_t$ the maximum load and $E_t$ the energy to the maximum load. Perimeter shear uses the measured first peak of the PS test directly.
 
 ## Typical monocoque layups (starting points, not recommendations)
 
@@ -44,3 +56,9 @@ The comparison is made at equal span, so the result is independent of the span f
 * Hard-point areas: core replaced by potting, solid laminate or high-density foam inserts.
 
 Keep the layup symmetric about the core where possible, cover aluminium honeycomb with a glass ply or film to avoid galvanic corrosion, and close out the core at all edges and cut-outs.
+
+## Further reading
+
+* Formula Student Germany. *FS Rules 2027* (v1.1), chapter T (technical) — use the version of your season, together with the official SES template.
+* Zenkert, D. (1995). *An Introduction to Sandwich Construction*. EMAS.
+* ASTM D7250 — Standard Practice for Determining Sandwich Beam Flexural and Shear Stiffness.

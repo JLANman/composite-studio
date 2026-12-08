@@ -108,7 +108,7 @@ class CorrelationPanel(QWidget):
                       self.fit_table,
                       note("Each sandwich layup of the Sandwich panels page gets knock-downs read from the fits at its total skin thickness: 3PB "
                            "stiffness → kd stiffness, 3PB failure load → kd strength, perimeter shear failure load → kd perimeter. Only the layups "
-                           "and the test panels are used; nothing is read from the SES zones or the monocoque. The energy fits are for information. "
+                           "and the test panels are used; nothing is read from the SES zones. The energy fits are for information. "
                            "Outside the tested thickness range the value at the nearest tested thickness is used (marked *)."),
                       self.kd_table,
                       Row(button("Write knock-downs to the SES zones using these layups", self.apply_kd, primary=True)), self.kd_note))

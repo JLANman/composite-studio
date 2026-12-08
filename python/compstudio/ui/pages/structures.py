@@ -326,8 +326,6 @@ class SandwichPage(Page):
         p = self.store.p
         s = self.cur()
         used = [z["name"] for z in p["fs"]["zones"] if any(l["sandwich"] == s["id"] for l in z["layups"])]
-        mono = p.get("monocoque", {})
-        used += [g["name"] for g in mono.get("segments", []) if s["id"] in (g.get("floor"), g.get("side"), g.get("top"))]
         used += [f"test panel {x['name']}" for x in p.get("panels", []) if x.get("sandwich") == s["id"]]
         if used:
             self.error.show_error(f"“{s['name']}” is used by: {', '.join(used)}")

@@ -18,3 +18,10 @@ $$V_f = \frac{W_f/\rho_f}{W_f/\rho_f + (1-W_f)/\rho_m}, \qquad \rho_c = V_f\rho_
 The geometric packing limit is 0.785 for a square array and 0.907 for a hexagonal one; real laminates top out around 0.70. Above about 0.65, dry spots and poor shear strength appear.
 
 **FS tip.** Prepreg datasheet properties are normalised to a nominal Vf (often 0.55–0.60). If your cured ply is thicker than nominal, your Vf is lower. Normalise the moduli with $E_{1,\text{actual}} \approx E_{1,\text{nominal}}\, t_\text{nominal}/t_\text{actual}$.
+
+## Further reading
+
+* ASTM D3171 — Standard Test Methods for Constituent Content of Composite Materials.
+* ASTM D2734 — Standard Test Methods for Void Content of Reinforced Plastics.
+* ASTM D792 — Standard Test Methods for Density and Specific Gravity (Relative Density) of Plastics by Displacement.
+* CMH-17 (2012). *Composite Materials Handbook*, Vol. 3: Polymer Matrix Composites — Materials Usage, Design and Analysis (CMH-17-3G). SAE International.

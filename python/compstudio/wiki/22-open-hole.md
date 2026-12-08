@@ -24,3 +24,9 @@ $$\frac{\sigma_N}{\sigma_0} = \frac{2(1-\xi_2)}{2 - \xi_2^2 - \xi_2^4 + (K_{t\in
 Here $\sigma_0$ is the unnotched laminate strength (first-ply failure under $N_x$ with the selected criterion). $d_0 \approx 1$ mm and $a_0 \approx 3.8$ mm are classic carbon/epoxy values; calibrate them from your own OHT tests (ASTM D5766).
 
 **Hole size effect:** small holes retain more strength. As $R \to 0$, $\sigma_N \to \sigma_0$; for large holes $\sigma_N \to \sigma_0/K_t$.
+
+## Further reading
+
+* Lekhnitskii, S. G. (1968). *Anisotropic Plates*. Gordon and Breach.
+* Whitney, J. M., Nuismer, R. J. (1974). Stress fracture criteria for laminated composites containing stress concentrations. *Journal of Composite Materials*, 8(3), 253–265.
+* ASTM D5766 — Standard Test Method for Open-Hole Tensile Strength of Polymer Matrix Composite Laminates.

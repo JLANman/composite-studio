@@ -22,3 +22,9 @@ $$\sigma_{peel,\max} = \bar\sigma\left(\frac tc\right)^2\left[\frac{\lambda^2k}{
 with $\lambda = \frac ct\left(\frac{6E_at}{Et_a}\right)^{1/4}$ and $k' = \frac{kc}{t}\sqrt{\frac{3(1-\nu^2)\bar\sigma}{E}}$.
 
 **Composite tips.** Peel usually governs: it causes interlaminar failure of the adherend's first ply. Use a ±45° or fabric ply at the bond surface, taper the adherend ends, add an adhesive fillet, and prefer double lap or scarf joints for primary structure such as suspension tube inserts. The SF is treated as a load factor (linear analysis).
+
+## Further reading
+
+* Volkersen, O. (1938). Die Nietkraftverteilung in zugbeanspruchten Nietverbindungen mit konstanten Laschenquerschnitten. *Luftfahrtforschung*, 15, 41–47.
+* Goland, M., Reissner, E. (1944). The stresses in cemented joints. *Journal of Applied Mechanics*, 11, A17–A27.
+* da Silva, L. F. M., das Neves, P. J. C., Adams, R. D., Spelt, J. K. (2009). Analytical models of adhesively bonded joints — Part I: Literature survey. *International Journal of Adhesion and Adhesives*, 29(3), 319–330.

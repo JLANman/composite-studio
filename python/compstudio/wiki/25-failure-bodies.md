@@ -35,3 +35,11 @@ The body is the set of points $R(\mathbf d)\,\mathbf d$. Colouring by **governin
 * Put your design load as the marker. The dashed ray ends where the first body is reached, and its length relative to the marker is the safety factor.
 * Compare criteria: where the bodies differ a lot, test data decides which one to trust. Interactive criteria and mode-based criteria disagree most under combined $\sigma_2$–$\tau_{12}$.
 * Resolution: medium (≈ 3 000 rays) is usually enough. The faceted edges on max-stress boxes come from the sampling and are not physical.
+
+## Further reading
+
+* Tsai, S. W., Wu, E. M. (1971). A general theory of strength for anisotropic materials. *Journal of Composite Materials*, 5(1), 58–80.
+* Hashin, Z. (1980). Failure criteria for unidirectional fiber composites. *Journal of Applied Mechanics*, 47(2), 329–334.
+* Puck, A., Schürmann, H. (1998). Failure analysis of FRP laminates by means of physically based phenomenological models. *Composites Science and Technology*, 58(7), 1045–1067.
+* Cuntze, R. G., Freund, A. (2004). The predictive capability of failure mode concept-based strength criteria for multidirectional laminates. *Composites Science and Technology*, 64(3–4), 343–377.
+* Hinton, M. J., Kaddour, A. S., Soden, P. D. (eds.) (2004). *Failure Criteria in Fibre Reinforced Polymer Composites: The World-Wide Failure Exercise*. Elsevier.

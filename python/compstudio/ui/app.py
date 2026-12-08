@@ -29,10 +29,9 @@ NAV = [
                 ("bolted", "Bolted joint", "joints:BoltedPage"),
                 ("bonded", "Bonded joint", "joints:BondedPage")]),
     ("Formula Student", [("fs_zones", "SES zones & equivalency", "fs:ZonesPage"),
-                         ("monocoque", "Simplified monocoque", "monocoque:MonocoquePage"),
                          ("testdata", "Test data & correlation", "testdata:TestDataPage"),
-                         ("fs_opt", "Layup optimiser", "fs:OptimiserPage"),
-                         ("fs_inserts", "Inserts & hard-points", "fs:InsertsPage"),
+                         ("fs_opt", "Layup optimiser (WIP)", "fs:OptimiserPage"),
+                         ("fs_inserts", "Inserts & hard-points (WIP)", "fs:InsertsPage"),
                          ("fs_rules", "Assumptions & rules", "fs:RulesPage")]),
     ("Reference", [("wiki", "Wiki", "wiki:WikiPage")]),
 ]

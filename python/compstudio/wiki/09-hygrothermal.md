@@ -9,3 +9,9 @@ Each ply wants to expand by $\alpha\Delta T$ and $\beta\Delta M$, but its neighb
 * **Moisture** swells the matrix and partly relieves cure stresses, but it lowers the hot/wet matrix strength.
 
 **Pre-stress option.** When "ΔT / ΔM as pre-stress" is on (the default), the residual stress is held fixed and the safety factor scales only the mechanical load: the tool finds $R$ such that $f(\boldsymbol\sigma_\text{res} + R\,\boldsymbol\sigma_\text{mech}) = 1$. If the residual stress alone fails a ply, that ply's SF is 0. Turn the option off to scale all loads together.
+
+## Further reading
+
+* Tsai, S. W., Hahn, H. T. (1980). *Introduction to Composite Materials*. Technomic.
+* Daniel, I. M., Ishai, O. (2006). *Engineering Mechanics of Composite Materials*, 2nd ed. Oxford University Press.
+* Herakovich, C. T. (1998). *Mechanics of Fibrous Composites*. Wiley.

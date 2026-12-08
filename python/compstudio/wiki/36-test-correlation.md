@@ -9,7 +9,7 @@ SES equivalency must be backed by physical tests. The *Correlation with theory* 
 2. **Test set-up**: one set-up per test type, used for every panel: the 3PB fixture (specimen width, span, loading pad), the perimeter shear fixture (punch and support hole Ø), the stiffness method and the first-failure drop. Each panel always uses its own layup for the theory.
 3. **All tested panels**: every panel with a curve appears automatically, once per test, with measured and theoretical **stiffness, failure load and energy absorption**, their test/theory ratios and the panel's skin thicknesses (t outer = top skin, t inner = bottom skin, t skins = both). Untick a test you can justify leaving out (e.g. bad specimen preparation, documented in your report); it stays in the table and is drawn as an open grey marker.
 4. **Correlation through skin thickness**: the six test/theory ratios (stiffness, failure load, energy × 3PB, perimeter shear) are plotted against the total skin thickness and fitted. A second tab shows the measured and theoretical values themselves.
-5. **Knock-downs per sandwich layup**: the fits are evaluated at the skin thickness of every sandwich layup on the *Sandwich panels* page. The correlation uses only the layups and the test panels; the SES zones and the monocoque are not an input. A button writes the knock-downs into the SES zones that use those layups.
+5. **Knock-downs per sandwich layup**: the fits are evaluated at the skin thickness of every sandwich layup on the *Sandwich panels* page. The correlation uses only the layups and the test panels; the SES zones are not an input. A button writes the knock-downs into the SES zones that use those layups.
 
 ## Fit through skin thickness
 
@@ -82,3 +82,10 @@ The failure load is the lowest of face strength, core shear, wrinkling, dimpling
 | stiffness OK, strength low | local indentation under the loader (denser core or thicker skins; FS rules allow no rubber or pad between the 50 mm radius loader and the panel), core crushing, voids in the compression face |
 | strength high, mode differs | the theory's governing mode is conservative (e.g. wrinkling coefficient $Q$): calibrate it rather than inflating material strengths |
 | big scatter | manufacturing variability: check the cure, the core bonding (fillets) and cutting damage |
+
+## Further reading
+
+* ASTM D7249 — Standard Test Method for Facesheet Properties of Sandwich Constructions by Long Beam Flexure.
+* ASTM D7250 — Standard Practice for Determining Sandwich Beam Flexural and Shear Stiffness.
+* Zenkert, D. (1995). *An Introduction to Sandwich Construction*. EMAS.
+* Formula Student Germany. *FS Rules 2027* (v1.1), chapter T (technical) — use the version of your season, together with the official SES template.

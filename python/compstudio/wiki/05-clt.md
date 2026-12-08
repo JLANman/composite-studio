@@ -42,3 +42,10 @@ For plate and beam shear deformation: $A^s_{44,55} = \tfrac56\sum_k \bar G_{k}\,
 ## Assumptions
 
 Thin plate (Kirchhoff–Love), plane stress, perfect bonding and linear elastic plies. CLT is not valid near free edges (interlaminar stresses), holes or load introductions.
+
+## Further reading
+
+* Jones, R. M. (1999). *Mechanics of Composite Materials*, 2nd ed. Taylor & Francis.
+* Daniel, I. M., Ishai, O. (2006). *Engineering Mechanics of Composite Materials*, 2nd ed. Oxford University Press.
+* Reddy, J. N. (2004). *Mechanics of Laminated Composite Plates and Shells: Theory and Analysis*, 2nd ed. CRC Press.
+* Herakovich, C. T. (1998). *Mechanics of Fibrous Composites*. Wiley.

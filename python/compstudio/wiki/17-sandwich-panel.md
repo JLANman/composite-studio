@@ -23,3 +23,10 @@ Wrinkling, dimpling and crimping are computed in both directions. Keep the face 
 ## Mass
 
 $m = \rho_{f1}t_1 + \rho_{f2}t_2 + \rho_c c$ (kg/m²). Add 0.1–0.3 kg/m² of film adhesive or excess resin for honeycomb panels, as a separate thin layer or as a correction.
+
+## Further reading
+
+* Zenkert, D. (1995). *An Introduction to Sandwich Construction*. EMAS.
+* Vinson, J. R. (1999). *The Behavior of Sandwich Structures of Isotropic and Composite Materials*. Technomic.
+* Hexcel (2000). *HexWeb Honeycomb Sandwich Design Technology*, publication AGU 075b. Hexcel Composites.
+* Allen, H. G. (1969). *Analysis and Design of Structural Sandwich Panels*. Pergamon Press.

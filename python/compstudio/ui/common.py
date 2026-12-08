@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
@@ -370,8 +370,68 @@ def dput(d, key, v):
     d[ks[-1]] = v
 
 
+class CheckList(QScrollArea):
+    """Scrollable list of real check boxes (visible in the dark theme; the label toggles too).
+    set_items([(id, label, checked)]) rebuilds it; changed(list of checked ids) is emitted on a user click."""
+    changed = Signal(list)
+
+    def __init__(self, max_height=170):
+        super().__init__()
+        self.setWidgetResizable(True)
+        self.setFixedHeight(max_height)
+        self.setFrameShape(QFrame.NoFrame)
+        self._w = QWidget()
+        self._lay = QVBoxLayout(self._w)
+        self._lay.setContentsMargins(6, 4, 6, 4)
+        self._lay.setSpacing(3)
+        self._lay.addStretch(1)
+        self.setWidget(self._w)
+        self.boxes = []  # [(id, QCheckBox)]
+
+    def set_items(self, items):
+        for _k, cb in self.boxes:
+            cb.setParent(None)
+            cb.deleteLater()
+        self.boxes = []
+        for k, label, on in items:
+            cb = QCheckBox(label)
+            cb.setChecked(bool(on))
+            cb.toggled.connect(lambda _on: self.changed.emit(self.checked()))
+            self._lay.insertWidget(self._lay.count() - 1, cb)
+            self.boxes.append((k, cb))
+
+    def ids(self):
+        return [k for k, _cb in self.boxes]
+
+    def set_checked(self, ids):
+        ids = set(ids)
+        for k, cb in self.boxes:
+            if cb.isChecked() != (k in ids):
+                cb.blockSignals(True)
+                cb.setChecked(k in ids)
+                cb.blockSignals(False)
+
+    def checked(self):
+        return [k for k, cb in self.boxes if cb.isChecked()]
+
+    def count(self):
+        return len(self.boxes)
+
+
+def parse_nums(txt: str):
+    """"275; 320,5 / 400" → [275.0, 320.5, 400.0]; None if a part is not a number or nothing is given."""
+    import re
+    parts = [x for x in re.split(r"[;/\s]+", txt.strip()) if x]
+    try:
+        out = [float(x.replace(",", ".")) for x in parts]
+    except ValueError:
+        return None
+    return out or None
+
+
 class DictTable(QTableWidget):
-    """Editable table bound to a list of dicts. cols: [(key, label, kind, extra)] kind in num|text|combo|check|ro.
+    """Editable table bound to a list of dicts. cols: [(key, label, kind, extra)] kind in num|nums|text|combo|check|ro
+    (nums: a list of numbers, typed as "275; 320" — separated by ; / or spaces, comma or point as decimal mark).
     For combo, extra is a callable returning [(id, label)]. Rows with builtIn=True are read-only.
     Emits edited(row_dict, key) after a value is written into the dict."""
     edited = Signal(object, str)
@@ -431,6 +491,8 @@ class DictTable(QTableWidget):
                     self.setItem(r, c, it)
                     continue
                 v = dget(d, key)
+                if kind == "nums":
+                    v = "; ".join(fmt(x, 6) for x in (v or []))
                 if kind == "combo":
                     lab = dict(extra[0]()).get(v, v) if extra else v
                     txt = "" if lab is None else str(lab)
@@ -464,7 +526,14 @@ class DictTable(QTableWidget):
             self._set(d, key, it.checkState() == Qt.Checked)
             return
         txt = it.text().strip()
-        if kind == "num":
+        if kind == "nums":
+            v = parse_nums(txt)
+            if v is None:
+                self._building = True
+                it.setText("; ".join(fmt(x, 6) for x in (dget(d, key) or [])))
+                self._building = False
+                return
+        elif kind == "num":
             if txt == "":
                 v = None
             else:

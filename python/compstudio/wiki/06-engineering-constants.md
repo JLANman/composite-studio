@@ -22,3 +22,8 @@ Putting the 0° plies on the outside raises $E_x^f$ above $E_x$; putting them in
 $$\mathbf N^T = \sum_k \bar{\mathbf Q}_k\boldsymbol\alpha_k (z_k-z_{k-1}), \qquad \mathbf M^T = \tfrac12\sum_k \bar{\mathbf Q}_k\boldsymbol\alpha_k(z_k^2-z_{k-1}^2)$$
 
 Moisture works the same way with $\boldsymbol\beta$ in place of $\boldsymbol\alpha$.
+
+## Further reading
+
+* Jones, R. M. (1999). *Mechanics of Composite Materials*, 2nd ed. Taylor & Francis.
+* Daniel, I. M., Ishai, O. (2006). *Engineering Mechanics of Composite Materials*, 2nd ed. Oxford University Press.

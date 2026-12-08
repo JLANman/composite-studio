@@ -44,3 +44,11 @@ From these, $E_f^\text{eff} = 2D/(b\,t\,d^2)$ and $G_c^\text{eff} = U\,c/(b\,d^2
 * **Ribbon direction**: testing with W along the span instead of L can cut the shear stiffness by half.
 * **Core splices and node bonds** reduce the shear modulus.
 * **Resin-starved or rich skins** change the face modulus. Check Vf with the ply calculator coupon check.
+
+## Further reading
+
+* Formula Student Germany. *FS Rules 2027* (v1.1), chapter T (technical) — use the version of your season, together with the official SES template.
+* ASTM D7249 — Standard Test Method for Facesheet Properties of Sandwich Constructions by Long Beam Flexure.
+* ASTM D7250 — Standard Practice for Determining Sandwich Beam Flexural and Shear Stiffness.
+* ASTM C393 — Standard Test Method for Core Shear Properties of Sandwich Constructions by Beam Flexure.
+* Zenkert, D. (1995). *An Introduction to Sandwich Construction*. EMAS.

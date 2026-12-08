@@ -45,7 +45,7 @@ $$Q_{11} = \frac{E_1}{1-\nu_{12}\nu_{21}},\quad Q_{22} = \frac{E_2}{1-\nu_{12}\n
 | Field | Unit | Meaning | Used in |
 |---|---|---|---|
 | **t ply** | mm | Cured ply thickness. It sets the z positions in the laminate, so it affects B and D strongly ($D \propto t^3$). Use the cured per-ply thickness, not the thickness of the uncured prepreg. You can override it per ply in the laminate builder. | Every laminate calculation, mass. |
-| **ρ** | g/cm³ | Density of the cured ply. | Areal mass (kg/m²), laminate and panel mass, plate natural frequencies, the monocoque mass and the optimiser. |
+| **ρ** | g/cm³ | Density of the cured ply. | Areal mass (kg/m²), laminate and panel mass, plate natural frequencies, the SES panel mass and the optimiser. |
 | **FAW** | g/m² | Fibre areal weight: the mass of dry fibre per square metre of one ply. | Information only. The Ply calculator uses FAW to compute t from $t = \text{FAW}/(1000\,\rho_f V_f)$. |
 | **Vf** | – | Fibre volume fraction, as a fraction (0.58, not 58). Stiffness and strength values only apply at the Vf they were measured at. | Information only. Use the Ply calculator or Micromechanics to see how Vf changes the other values. |
 
@@ -141,3 +141,10 @@ The strengths estimated from fibre and resin are rough. Use them for trade studi
 3. **Handbooks** (CMH-17, Daniel & Ishai, Tsai) for first estimates.
 
 When you edit a value in the library, every laminate, sandwich and FS zone that uses the material is recalculated.
+
+## Further reading
+
+* CMH-17 (2012). *Composite Materials Handbook*, Vol. 3: Polymer Matrix Composites — Materials Usage, Design and Analysis (CMH-17-3G). SAE International.
+* Daniel, I. M., Ishai, O. (2006). *Engineering Mechanics of Composite Materials*, 2nd ed. Oxford University Press.
+* ASTM D3039 (tension), D6641 (compression), D3518 (in-plane shear), D2344 (short-beam shear), C365 (core flatwise compression).
+* ASTM C273 — Standard Test Method for Shear Properties of Sandwich Core Materials.

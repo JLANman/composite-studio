@@ -31,3 +31,10 @@ with n = 1 for single shear and 2 for double shear. The constants are: group I (
 * no threads in bearing
 
 Net-section failure in composites is notch-sensitive, so the FPF net-section allowable here is a screening value. Use bearing–bypass test data for final design.
+
+## Further reading
+
+* Huth, H. (1986). Influence of fastener flexibility on the prediction of load transfer and fatigue life for multiple-row joints. In *Fatigue in Mechanically Fastened Composite and Metallic Joints*, ASTM STP 927, 221–250.
+* ASTM D5961 — Standard Test Method for Bearing Response of Polymer Matrix Composite Laminates.
+* Niu, M. C. Y. (1992). *Composite Airframe Structures*. Conmilit Press.
+* CMH-17 (2012). *Composite Materials Handbook*, Vol. 3: Polymer Matrix Composites — Materials Usage, Design and Analysis (CMH-17-3G). SAE International.

@@ -46,3 +46,12 @@ Micromechanics predicts stiffness well and strength poorly. The tool's $X_t$ (fi
 ## The models diverge as Vf rises
 
 The *E2 vs Vf* and *G12 vs Vf* plots show the models agreeing at low Vf and spreading above about 0.6. Calibrate one model to a measured lamina, then use it for Vf trade studies.
+
+## Further reading
+
+* Halpin, J. C., Kardos, J. L. (1976). The Halpin–Tsai equations: a review. *Polymer Engineering & Science*, 16(5), 344–352.
+* Hashin, Z., Rosen, B. W. (1964). The elastic moduli of fiber-reinforced materials. *Journal of Applied Mechanics*, 31(2), 223–232.
+* Schapery, R. A. (1968). Thermal expansion coefficients of composite materials based on energy principles. *Journal of Composite Materials*, 2(3), 380–404.
+* Chamis, C. C. (1984). Simplified composite micromechanics equations for hygral, thermal and mechanical properties. *SAMPE Quarterly*, 15(3), 14–23.
+* Barbero, E. J. (2017). *Introduction to Composite Materials Design*, 3rd ed. CRC Press.
+* Daniel, I. M., Ishai, O. (2006). *Engineering Mechanics of Composite Materials*, 2nd ed. Oxford University Press.

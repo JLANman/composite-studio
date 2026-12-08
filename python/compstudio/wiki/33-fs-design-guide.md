@@ -30,3 +30,10 @@
 ## Verification ladder
 
 Coupons (ply properties) → sandwich beam tests (3-point bend at two spans, perimeter shear) → insert tests → SES equivalency → full-chassis torsion test.
+
+## Further reading
+
+* Zenkert, D. (1995). *An Introduction to Sandwich Construction*. EMAS.
+* Hexcel (2000). *HexWeb Honeycomb Sandwich Design Technology*, publication AGU 075b. Hexcel Composites.
+* Kassapoglou, C. (2013). *Design and Analysis of Composite Structures: With Applications to Aerospace Structures*, 2nd ed. Wiley.
+* Formula Student Germany. *FS Rules 2027* (v1.1), chapter T (technical) — use the version of your season, together with the official SES template.

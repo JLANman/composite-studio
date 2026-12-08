@@ -26,3 +26,8 @@ Knock-down factors for imperfection sensitivity, with $\phi = \frac{1}{16}\sqrt{
 The combined-load interaction $R_a + R_b + R_t^2 \le 1$ is shown as an SF.
 
 **Use in FS:** CFRP tubes for wishbones, push-rods, anti-roll bars and steering columns. Check the bonded end fittings separately (Bonded joint tool).
+
+## Further reading
+
+* NASA (1968). *Buckling of Thin-Walled Circular Cylinders*. NASA SP-8007 (revised).
+* Kollár, L. P., Springer, G. S. (2003). *Mechanics of Composite Structures*. Cambridge University Press.

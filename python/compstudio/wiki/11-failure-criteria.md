@@ -44,3 +44,13 @@ Mode C is dangerous: the inclined fracture can wedge plies apart.
 * **Matrix cracking predictions** in thick 90° blocks: Puck or Cuntze.
 
 First-ply failure is often a matrix crack that does not end the laminate's life. Use progressive failure to see the margin to fibre failure.
+
+## Further reading
+
+* Tsai, S. W., Wu, E. M. (1971). A general theory of strength for anisotropic materials. *Journal of Composite Materials*, 5(1), 58–80.
+* Hashin, Z. (1980). Failure criteria for unidirectional fiber composites. *Journal of Applied Mechanics*, 47(2), 329–334.
+* Puck, A., Schürmann, H. (1998). Failure analysis of FRP laminates by means of physically based phenomenological models. *Composites Science and Technology*, 58(7), 1045–1067.
+* Cuntze, R. G., Freund, A. (2004). The predictive capability of failure mode concept-based strength criteria for multidirectional laminates. *Composites Science and Technology*, 64(3–4), 343–377.
+* Sun, C. T., Quinn, B. J., Tao, J., Oplinger, D. W. (1996). *Comparative Evaluation of Failure Analysis Methods for Composite Laminates*. DOT/FAA/AR-95/109, Federal Aviation Administration.
+* Hinton, M. J., Kaddour, A. S., Soden, P. D. (eds.) (2004). *Failure Criteria in Fibre Reinforced Polymer Composites: The World-Wide Failure Exercise*. Elsevier.
+* Jones, R. M. (1999). *Mechanics of Composite Materials*, 2nd ed. Taylor & Francis.

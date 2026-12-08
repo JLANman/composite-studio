@@ -31,3 +31,9 @@ K = 1 for pinned–pinned, 2 for fixed–free, 0.5 for fixed–fixed and 0.699 f
 ## Vibration
 
 $f_1 = \frac{\lambda_1^2}{2\pi L^2}\sqrt{EI/m}$ with $\lambda_1 = \pi$ (SS), 1.875 (cantilever), 4.730 (clamped–clamped and free–free) and 3.927 (clamped–pinned). Here $m$ is the mass per length.
+
+## Further reading
+
+* Timoshenko, S. P. (1921). On the correction for shear of the differential equation for transverse vibrations of prismatic bars. *Philosophical Magazine*, 41(245), 744–746.
+* Timoshenko, S. P., Gere, J. M. (1961). *Theory of Elastic Stability*, 2nd ed. McGraw-Hill.
+* Kollár, L. P., Springer, G. S. (2003). *Mechanics of Composite Structures*. Cambridge University Press.

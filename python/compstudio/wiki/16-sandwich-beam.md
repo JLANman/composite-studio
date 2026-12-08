@@ -35,3 +35,13 @@ $$\sigma_f = \frac{M}{d\,t_f\,b}, \qquad \tau_c = \frac{V}{d\,b}$$
 The failure load is the smallest capacity divided by the stress per unit load, and the governing mode is reported.
 
 **Indentation** is often what really governs FS 3-point bend tests with soft cores and thin skins. The simple bearing model is optimistic for thin faces; correlate it with your tests.
+
+## Further reading
+
+* Zenkert, D. (1995). *An Introduction to Sandwich Construction*. EMAS.
+* Allen, H. G. (1969). *Analysis and Design of Structural Sandwich Panels*. Pergamon Press.
+* Hoff, N. J., Mautner, S. E. (1945). The buckling of sandwich-type panels. *Journal of the Aeronautical Sciences*, 12(3), 285–297.
+* Hexcel (2000). *HexWeb Honeycomb Sandwich Design Technology*, publication AGU 075b. Hexcel Composites.
+* ASTM D7249 — Standard Test Method for Facesheet Properties of Sandwich Constructions by Long Beam Flexure.
+* ASTM D7250 — Standard Practice for Determining Sandwich Beam Flexural and Shear Stiffness.
+* ASTM C393 — Standard Test Method for Core Shear Properties of Sandwich Constructions by Beam Flexure.

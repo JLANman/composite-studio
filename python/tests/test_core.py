@@ -1,4 +1,4 @@
-"""Solver tests: closed-form checks for CLT, failure criteria, Ritz plate, sandwich, FS, monocoque and test correlation."""
+"""Solver tests: closed-form checks for CLT, failure criteria, Ritz plate, sandwich, FS (SES) and test correlation."""
 import math
 
 import numpy as np
@@ -11,7 +11,6 @@ from compstudio.core.failure import (CRITERIA, effort, failure_envelope, first_p
                                      ply_failure_body, progressive_failure, strength_ratio, MODES)
 from compstudio.core.fs import DEFAULT_ZONES, baseline_3pt, evaluate_zone, tube_props
 from compstudio.core.micromechanics import coupon_check, micromechanics, ply_thickness
-from compstudio.core.monocoque import analyse, default_monocoque, wall_from_props, open_section_props, closed_section_props
 from compstudio.core.plate import PlateInput, plate_buckling, plate_deflection, plate_vibration, section_from_laminate, ss_buckling_nx, ss_frequency
 from compstudio.core.sandwich import SandwichInput, sandwich_beam, sandwich_props, sandwich_section, two_span
 from compstudio.core.structures import bolted_joint, bonded_joint, carpet, open_hole_kt, tube_analysis
@@ -189,48 +188,6 @@ def test_fs_tubes_and_zone():
     assert e["ratios"]["EI"] > 0 and e["mass"] > 0
 
 
-# ---------------- monocoque ----------------
-def _walls(p):
-    return {sw["id"]: wall_from_props(sw["id"], prj.sandwich(p, sw["id"])[1]) for sw in p["sandwiches"]}
-
-
-def test_closed_box_bredt():
-    p = prj.default_project()
-    walls = _walls(p)
-    st = dict(x=0, wBot=400, wTop=400, h=300, z0=0)
-    seg = dict(floor="sw-gen", side="sw-gen", top="sw-gen", rim=0)
-    r = closed_section_props(st, seg, walls)
-    Gt = walls["sw-gen"].Gt
-    near(r["GJ"], 4 * (400 * 300) ** 2 / (2 * (400 + 300) / Gt), 1e-9)
-
-
-def test_open_channel_warping_constant():
-    """Equal-thickness channel: compare EΓ with the textbook formula t b³ h² /12 · (3b t + 2h t)/(6b t + h t)."""
-    p = prj.default_project()
-    walls = _walls(p)
-    st = dict(x=0, wBot=300, wTop=300, h=200, z0=0)  # web (floor) h_w = 300, flanges (sides) b_f = 200
-    seg = dict(floor="sw-gen", side="sw-gen", top="", rim=0)
-    r = open_section_props(st, seg, walls)
-    Et = walls["sw-gen"].Et
-    hw, bf = 300.0, 200.0
-    ref = Et * bf ** 3 * hw ** 2 / 12 * (3 * bf + 2 * hw) / (6 * bf + hw)
-    near(r["EGamma"], ref, 1e-6)
-    near(r["EIy"], Et * (2 * bf ** 3 / 12 + 2 * bf * (bf / 2 - r["zc"]) ** 2 + hw * r["zc"] ** 2), 1e-9)
-
-
-def test_monocoque_default_runs():
-    p = prj.default_project()
-    r = analyse(p["monocoque"], _walls(p))
-    assert r.mass > 5 and r.k_tors > 0 and r.k_bend > 0
-    assert sum(s["share"] for s in r.segments) == pytest.approx(1.0)
-    # closing the cockpit must make the tub stiffer
-    m2 = p["monocoque"]
-    for s in m2["segments"]:
-        s["top"] = "sw-gen"
-    r2 = analyse(m2, _walls(p))
-    assert r2.k_tors > r.k_tors
-
-
 # ---------------- test data ----------------
 def test_curve_processing_recovers_stiffness():
     k, P1 = 900.0, 9000.0
@@ -377,18 +334,125 @@ def test_two_peak_perimeter_curve_uses_first_failure():
 # ---------------- multiple layups per zone ----------------
 
 
-def test_zone_layups_migration_and_area_push():
+def test_zone_layups_and_heights_migration():
     old = prj.default_project()
     z = old["fs"]["zones"][2]
-    z.pop("layups"); z.update(sandwich="sw-sis", areaM2=0.42, kd=dict(stiffness=0.9, strength=0.8))
+    z.pop("layups"); z.update(sandwich="sw-sis", areaM2=0.42, heightMm=300, kd=dict(stiffness=0.9, strength=0.8))
+    old["monocoque"] = dict(stations=[])  # the simplified monocoque was removed
     p = prj.migrate(old)
     lay = p["fs"]["zones"][2]["layups"]
     assert len(lay) == 1 and lay[0]["sandwich"] == "sw-sis" and lay[0]["areaM2"] == 0.42 and lay[0]["kd"]["stiffness"] == 0.9
-    assert "sandwich" not in p["fs"]["zones"][2]
-    prj.apply_zone_areas(p, {("sis", "sw-sis"): dict(area=0.3), ("sis", "sw-gen"): dict(area=0.2)}, "CAD")
-    lay = {l["sandwich"]: l for l in p["fs"]["zones"][2]["layups"]}
-    assert lay["sw-sis"]["areaM2"] == 0.3 and lay["sw-sis"]["kd"]["strength"] == 0.8  # knock-down kept per layup
-    assert lay["sw-gen"]["areaM2"] == 0.2
+    assert lay[0]["heights"] == [300.0] and lay[0]["testPanels"] is None  # zone panel height → layup heights
+    assert "sandwich" not in p["fs"]["zones"][2] and "heightMm" not in p["fs"]["zones"][2] and "monocoque" not in p
+    assert prj.migrate(p)["fs"] == p["fs"]  # runs once
+    assert all(l["heights"] for z in prj.default_project()["fs"]["zones"] for l in z["layups"])
+
+
+def test_tested_zone_scaling():
+    """Measured 3PB of a b_t wide specimen over L_t, scaled to panel height h at the SES span L (SES template scaling)."""
+    from compstudio.core import fs
+    z = dict(fs.DEFAULT_ZONES[2], perimeterShearReq=7500)
+    k, P, E = 900.0, 9000.0, 9000.0 ** 2 / (2 * 900.0)
+    r = fs.tested_zone(z, 320, 500, dict(k=k, P=P, E=E), b_test=275, L_test=400, punch=8000)
+    sw, sl = 320 / 275, 400 / 500
+    assert r["values"]["EI"] == pytest.approx(k * 400 ** 3 / 48 * sw)
+    assert r["values"]["P"] == pytest.approx(P * sl * sw)
+    # a linear-elastic beam: the scaled energy equals P²/2k at the SES span
+    k_L = 48 * r["values"]["EI"] / 500 ** 3
+    assert r["values"]["E"] == pytest.approx(r["values"]["P"] ** 2 / (2 * k_L))
+    base = fs.baseline_3pt(z, 500)
+    assert r["ratios"]["EI"] == pytest.approx(r["values"]["EI"] / base["EI"]) and r["ratios"]["perimeter"] == pytest.approx(8000 / 7500)
+    assert r["pass_"] == all(v >= 1 for v in r["ratios"].values())
+    # a missing perimeter-shear test leaves the result undecided unless something already fails
+    big = fs.tested_zone(z, 320, 400, dict(k=1e5, P=1e6, E=1e9))
+    assert big["pass_"] is None and big["missing"] == ["perimeter"]
+    assert fs.tested_zone(z, 320, 400, dict(k=1.0, P=1.0, E=1.0))["pass_"] is False
+    assert fs.tested_zone(dict(z, perimeterShearReq=0), 320, 400, dict(k=1e5, P=1e6, E=1e9))["pass_"] is True
+    # theory: one evaluation per height, EI ∝ height
+    s = prj.sandwich_input(prj.default_project(), "sw-sis")
+    e1, e2 = fs.evaluate_zone(z, s, 400, height=200), fs.evaluate_zone(z, s, 400, height=400)
+    assert e2["panel"]["EI"] == pytest.approx(2 * e1["panel"]["EI"])
+    with pytest.raises(ValueError):
+        fs.evaluate_zone(z, s, 400, height=0)
+
+
+def test_zone_energy_check_and_value():
+    from compstudio.core import fs
+    s = prj.sandwich_input(prj.default_project(), "sw-sis")
+    z = dict(fs.DEFAULT_ZONES[2])
+    tubes = fs.evaluate_zone(z, s, 400, height=320)
+    assert tubes["energy_req"] == pytest.approx(tubes["base"]["energy"])  # 0 J = the baseline tubes (as before)
+    j65 = fs.evaluate_zone(dict(z, energyReq=65), s, 400, height=320)
+    assert j65["energy_req"] == 65000 and j65["ratios"]["energy"] == pytest.approx(j65["panel"]["energy"] / 65000)
+    off = fs.evaluate_zone(dict(z, energyCheck=False, energyReq=1e9), s, 400, height=320)
+    assert off["ratios"]["energy"] is None and off["energy_req"] is None
+    t = fs.tested_zone(dict(z, energyCheck=False, perimeterShearReq=0), 320, 400, dict(k=1e5, P=1e6, E=1.0))
+    assert t["pass_"] is True and t["ratios"]["energy"] is None  # a tiny measured energy no longer matters
+    assert fs.tested_zone(dict(z, energyReq=65, perimeterShearReq=0), 320, 400, dict(k=1e5, P=1e6, E=1.0))["pass_"] is False
+    m = prj.migrate(dict(prj.default_project(), fs=dict(prj.default_project()["fs"], zones=[
+        {k: v for k, v in prj.default_project()["fs"]["zones"][2].items() if k not in ("energyCheck", "energyReq")}])))
+    assert m["fs"]["zones"][0]["energyCheck"] is True and m["fs"]["zones"][0]["energyReq"] == 0
+
+
+def test_optimise_layup_fixed_plies_materials_and_angles():
+    from compstudio.core import fs
+    from compstudio.core.clt import resolve_layers
+    p = prj.default_project()
+    L = lambda m, a: resolve_layers(dict(layers=[dict(mat=m, angle=a)]), p["plies"], p["cores"])[0]
+    opts = [("0 UD", [L("ply-t700-ud", 0)]), ("±45 twill", [L("ply-t300-twill", 45), L("ply-t300-twill", -45)])]
+    outer, inner = [L("ply-t300-twill", 45)], [L("ply-t300-twill", 0)]
+    core = p["cores"][:1]
+    assert fs.layup_search_size(2, 0, 3, 1, 10, 20, 5) == (1 + 2 + 3 + 4) * 3
+    passing, allc = fs.optimise_layup(p["fs"]["zones"][2], outer, inner, opts, 0, 3, core, 400, 10, 20, 5, height=320)
+    assert len(allc) == 30 and all(c["plies"] == 2 + sum(len(opts[i][1]) for i in c["combo"]) for c in allc)
+    assert [c["eval"]["areal_mass"] for c in passing] == sorted(c["eval"]["areal_mass"] for c in passing)
+    # the stack really is outer + middle + inner, mirrored about the core
+    c = max(allc, key=lambda c: len(c["combo"]))
+    face = outer + [pl for i in c["combo"] for pl in opts[i][1]] + inner
+    ref = fs.evaluate_zone(p["fs"]["zones"][2], SandwichInput(face, face[::-1], c["core"], c["c"], "x"), 400, height=320)
+    assert ref["panel"]["EI"] == pytest.approx(c["eval"]["panel"]["EI"])
+    with pytest.raises(ValueError, match="too many"):
+        fs.optimise_layup(p["fs"]["zones"][2], outer, inner, opts * 20, 0, 8, p["cores"], 400, height=320)
+    with pytest.raises(InterruptedError):
+        fs.optimise_layup(p["fs"]["zones"][2], outer, inner, opts, 0, 3, core, 400, height=320, progress=lambda d, t: False)
+
+
+def test_insert_check_bears_on_metal_insert():
+    from compstudio.core import fs
+    s, sp = prj.sandwich(prj.default_project(), "sw-sis")
+    r8 = fs.insert_check(sp, s.core, 110, 20, 8, 600, 15000, 15000)
+    r12 = fs.insert_check(sp, s.core, 110, 20, 12, 600, 15000, 15000)
+    assert r12["shear"] == pytest.approx(600 * 12 * (sp.t1 + sp.t2)) and r12["shear"] == pytest.approx(1.5 * r8["shear"])
+    assert r12["pull"] == r8["pull"]  # pull-out depends on the potting Ø only
+
+
+def test_ses_rows_theory_and_tested_panels():
+    from compstudio import testpanels as tp
+    from compstudio.ui.pages.fs import ses_rows, tested_candidates, zone_status
+    p = prj.default_project()
+    d = list(np.linspace(0, 5, 60)); P = [2000 * x for x in d]
+    for n in ("T1", "T2", "T3"):
+        pn = tp.new_panel(n, "sw-sis")
+        pn["tests"]["3pb"]["curve"] = dict(d=d, P=P, source="")
+        p["panels"].append(pn)
+    t1, t2, t3 = p["panels"]
+    tp.set_excluded(p, t3["id"], "3pb", True)
+    z = p["fs"]["zones"][2]
+    lay = z["layups"][0]
+    lay.update(sandwich="sw-sis", heights=[275.0, 320.0])
+    assert [on for _pn, on in tested_candidates(p, lay)] == [True, True, False]  # automatic: excluded panels unticked
+    rows = [r for r in ses_rows(p) if r["layup"] is lay]
+    assert [(r["height"], r["basis"], r["panel"] and r["panel"]["name"]) for r in rows] == [
+        (275.0, "theory", None), (275.0, "test", "T1"), (275.0, "test", "T2"), (320.0, "theory", None), (320.0, "test", "T1"), (320.0, "test", "T2")]
+    t320 = rows[4]["ev"]
+    assert t320["values"]["EI"] == pytest.approx(rows[1]["ev"]["values"]["EI"] * 320 / 275)
+    assert t320["missing"] == ["perimeter"] and t320["pass_"] in (None, False)  # no PS curve
+    lay["testPanels"] = [t3["id"]]
+    assert [r["panel"]["name"] for r in ses_rows(p) if r["layup"] is lay and r["basis"] == "test"] == ["T3", "T3"]
+    lay["testPanels"] = []
+    assert all(r["basis"] == "theory" for r in ses_rows(p) if r["layup"] is lay)
+    st = zone_status(p)
+    assert st[z["id"]]["test"] is None and isinstance(st[z["id"]]["theory"], bool)
 
 
 def test_max_gradient_300_points():
@@ -522,47 +586,6 @@ def test_swelling_coefficients_per_percent_moisture():
     assert next(p for p in prj.migrate(new)["plies"] if p["id"] == "ply-user")["b2"] == 0.3
 
 
-def test_monocoque_torque_points_anywhere_on_the_tub():
-    from compstudio.core.monocoque import torque_points, migrate_monocoque
-    from compstudio.ui.tub_sketch import insert_station, delete_station, clamp_loads
-    p = prj.default_project()
-    m, walls = p["monocoque"], _walls(p)
-    st = m["stations"]
-    r = analyse(m, walls)
-    C = {s["i"]: 1 / (s["k_seg"]) for s in r.segments}  # deg/(N·m) per segment
-    assert 1 / r.k_tors == pytest.approx(sum(C[i] for i in (1, 2, 3)))  # default 350 → 1450: segments 1..3
-    # front point half-way along segment 1 (closed footwell): only half of it counts
-    m["frontTorqueX"] = (st[1]["x"] + st[2]["x"]) / 2
-    r2 = analyse(m, walls)
-    assert 1 / r2.k_tors == pytest.approx(0.5 * C[1] + C[2] + C[3])
-    assert sum(s["share"] for s in r2.segments) == pytest.approx(1.0)
-    assert r2.profile["twist_deg"][-1] == pytest.approx(m["designTorque"] / r2.k_tors)
-    m["frontTorqueX"] = 2000
-    with pytest.raises(ValueError):
-        analyse(m, walls)
-    # old projects stored station indices
-    old = {k: v for k, v in default_monocoque().items() if k not in ("frontTorqueX", "rearTorqueX")} | dict(frontStation=2, rearStation=3)
-    assert torque_points(old) == (650, 1000)
-    mig = prj.migrate(dict(prj.default_project(), monocoque=old))["monocoque"]
-    assert (mig["frontTorqueX"], mig["rearTorqueX"]) == (650, 1000) and "frontStation" not in mig
-    assert migrate_monocoque(dict(mig)) == mig
-    # editing helpers used by the 2D views
-    m = default_monocoque()
-    n = len(m["stations"])
-    k = insert_station(m, 800)
-    assert k == 3 and len(m["stations"]) == n + 1 and len(m["segments"]) == n
-    a, b = m["stations"][2], m["stations"][4]
-    assert m["stations"][3]["wTop"] == pytest.approx(a["wTop"] + (b["wTop"] - a["wTop"]) * (800 - a["x"]) / (b["x"] - a["x"]), abs=0.1)
-    assert [bh["station"] for bh in m["bulkheads"]] == [0, 2, 5]
-    assert insert_station(m, 802) is None  # too close to an existing station
-    assert insert_station(m, 1700) == n + 1 and m["stations"][-1]["x"] == 1700
-    assert delete_station(m, 3) and [bh["station"] for bh in m["bulkheads"]] == [0, 2, 4]
-    m["rearTorqueX"] = 5000
-    clamp_loads(m)
-    assert m["rearTorqueX"] == 1700 and m["frontTorqueX"] < m["bendLoadX"] <= m["rearTorqueX"]
-    analyse(m, walls)
-
-
 def test_pfoerd_file_format(tmp_path):
     import gzip, json as js
     from compstudio import convert
@@ -573,7 +596,7 @@ def test_pfoerd_file_format(tmp_path):
     assert data.startswith(b"PFOERD/1\n")
     doc = js.loads(gzip.decompress(data.split(b"\n", 1)[1]))
     assert doc["format"] == "pfoerd" and doc["formatVersion"] == 1
-    assert prj.load(f)["monocoque"] == prj.migrate(p)["monocoque"] and not prj.is_legacy(f)
+    assert prj.load(f)["fs"] == prj.migrate(p)["fs"] and not prj.is_legacy(f)
     assert prj.with_ext("a/b.csproj.json").name == "b.pfoerd" and prj.with_ext("x").name == "x.pfoerd"
     # damaged / newer files give clear errors
     (tmp_path / "cut.pfoerd").write_bytes(data[:-20])
@@ -585,9 +608,9 @@ def test_pfoerd_file_format(tmp_path):
     # old .csproj.json: still opens, and converts losslessly with a backup
     old = tmp_path / "sub" / "old.csproj.json"
     old.parent.mkdir()
-    raw = dict(p, monocoque={k: v for k, v in p["monocoque"].items() if k not in ("frontTorqueX", "rearTorqueX")} | dict(frontStation=1, rearStation=4))
+    raw = dict(p, monocoque=dict(stations=[], frontStation=1, rearStation=4))  # an old file with the removed monocoque
     old.write_text(js.dumps(raw), encoding="utf-8")
-    assert prj.is_legacy(old) and prj.load(old)["monocoque"]["frontTorqueX"] == 350
+    assert prj.is_legacy(old) and "monocoque" not in prj.load(old)
     assert convert.find_legacy([tmp_path]) == [old]
     status, dst = convert.convert_file(old)
     assert status == "converted" and dst == tmp_path / "sub" / "old.pfoerd" and not old.exists()

@@ -16,3 +16,9 @@ $$\rho_c = \frac{m}{LWt}, \quad W_f = \frac{n\,\text{FAW}\,LW}{m}, \quad V_f = \
 Void content above about 2–3 % (autoclave) or 5 % (out-of-autoclave or infusion) noticeably reduces ILSS and compression strength. A negative void content means the inputs are inconsistent: check the densities, FAW and ply count.
 
 For more accurate results use ASTM D3171 (matrix digestion or burn-off) and D2734 (voids).
+
+## Further reading
+
+* ASTM D3171 — Standard Test Methods for Constituent Content of Composite Materials.
+* ASTM D2734 — Standard Test Methods for Void Content of Reinforced Plastics.
+* CMH-17 (2012). *Composite Materials Handbook*, Vol. 3: Polymer Matrix Composites — Materials Usage, Design and Analysis (CMH-17-3G). SAE International.

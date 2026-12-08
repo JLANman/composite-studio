@@ -13,14 +13,22 @@ FS Rules 2027: 25 mm flat punch, sample at least 100 × 100 mm, supported everyw
 
 ## Inserts and hard-points
 
+> **Work in progress.** The *Inserts & hard-points* page is still being developed; its inputs, formulas and 3D view may change, and the screening model is not yet verified against tests.
+
 Suspension pick-ups, harness mounts, roll-hoop attachments and engine mounts introduce concentrated loads. Common solutions: potted inserts (core removed and filled with potting compound), aluminium inserts bonded through the panel, local solid laminate, or high-density foam/core blocks.
 
 Screening model used in the app:
 
-$$P_\text{pull-out} \approx \pi D_\text{pot}\left(t_f\tau_\text{punch} + c\,F_{s,\text{core}}\,\eta\right), \qquad P_\text{in-plane} \approx F_{br}\,d\,(t_1 + t_2)$$
+$$P_\text{pull-out} \approx \pi D_\text{pot}\left(t_f\tau_\text{punch} + c\,F_{s,\text{core}}\,\eta\right), \qquad P_\text{in-plane} \approx F_{br}\,d_\text{insert}\,(t_1 + t_2)$$
 
-η (≈ 0.5) accounts for the non-uniform core shear around the pot.
+η (≈ 0.5) accounts for the non-uniform core shear around the pot. $d_	ext{insert}$ is the metal insert (bush) diameter that the face skins bear on in-plane; without an insert, enter the bolt Ø (the app uses the larger of the two).
 
 * FS Rules 2027 loads: each bolted primary-structure attachment point 30 kN in any direction, with at least two M8 8.8 bolts and 2 mm steel backing plates (T 3.16.1, T 3.16.3); panel joints and the AIP one M8 per 200 mm of perimeter (T 3.16.5); blind inserts or other backing plates only if tested to 15 kN pull-out and radial per bolt (T 3.16.6, the app's default loads); harness attachments 13 kN (shoulder, lap) and 6.5 kN (anti-submarine), 19.5 kN if lap and anti-sub are within 100 mm, tested physically on laminate (T 4.5). The core must not crush under critical fasteners (T 3.5.5), and backing plates must be fully supported and near-round (T 3.5.6, T 3.5.7).
 * Use backing plates or doubler plies to spread load, and keep fastener holes away from core edges.
 * For the ESA/ECSS insert design approach see the *Insert Design Handbook* (ESA PSS-03-1202).
+
+## Further reading
+
+* Formula Student Germany. *FS Rules 2027* (v1.1), chapter T (technical) — use the version of your season, together with the official SES template.
+* ECSS-E-HB-32-22A (2011). *Space engineering — Insert design handbook*. European Cooperation for Space Standardization.
+* Hexcel (2000). *HexWeb Honeycomb Sandwich Design Technology*, publication AGU 075b. Hexcel Composites.

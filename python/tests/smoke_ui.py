@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication
 
 from compstudio import project as prj
 from compstudio import testpanels as tp_mod
+from compstudio.ui.pages import fs as fs_mod
 from compstudio.ui.app import NAV, MainWindow
 from compstudio.ui.common import apply_theme
 
@@ -67,20 +68,6 @@ for _g, pages in NAV:
                     errors.append(f"bodies/laminate: {page.error.text()}")
                 page.tabs.setCurrentIndex(0)
                 page._do_refresh()
-            if key == "monocoque":
-                for c in ("zone", "mass", "twist", "sw"):
-                    page.color.set(c)
-                    page._do_refresh()
-                for i in range(len(page._m()["stations"])):
-                    page._select(i)
-                    page.xy.grab(); page.xz.grab()
-                m = page._m()
-                from compstudio.ui.tub_sketch import insert_station, delete_station
-                k = insert_station(m, (m["stations"][1]["x"] + m["stations"][2]["x"]) / 2)
-                page._rebuild(); page._do_refresh()
-                delete_station(m, k); page._rebuild(); page._do_refresh()
-                if page.error.isVisible():
-                    errors.append(f"monocoque 2D edit: {page.error.text()}")
             if key == "testdata":
                 from PySide6.QtTest import QTest
                 # perimeter shear peaks: click a parsed point as 1st peak, export the chart
@@ -210,10 +197,63 @@ for _g, pages in NAV:
                 page.add_layup()
                 page._do_refresh()
                 page.del_layup()
+                # panel heights typed as a list, tested-panel picker, theory + test rows
+                page.lt.selectRow(0)
+                hc = [c[0] for c in page.lt.cols].index("heights")
+                page.lt.item(0, hc).setText("275; 320")
+                page._do_refresh()
+                lay = page._zone()["layups"][0]
+                if lay["heights"] != [275.0, 320.0]:
+                    errors.append(f"fs_zones heights: {lay['heights']}")
+                w.go("testdata"); w.pages["testdata"].example(); w.go("fs_zones")  # synthetic tested panels
+                tested = [pn for pn in page.store.p["panels"] if any(tp_mod.has_curve(pn, t) for t in tp_mod.PANEL_TESTS)]
+                if not tested:
+                    errors.append("fs_zones: example produced no tested panels")
+                else:
+                    lay["sandwich"] = tested[0]["sandwich"]; lay["testPanels"] = None
+                    page._do_refresh(); page.lt.selectRow(0); page._fill_tests()
+                    if page.tests_box.count() == 0:
+                        errors.append("fs_zones: no tested panels listed")
+                    if not any(r[3].startswith("Test: ") for r in page.rows):
+                        errors.append("fs_zones: no tested-panel result rows")
+                    n_test = sum(r[3].startswith("Test: ") for r in page.rows)
+                    page._set_tests([]); page._do_refresh()
+                    if sum(r[3].startswith("Test: ") for r in page.rows) >= n_test:
+                        errors.append("fs_zones: 'Theory only' kept the tested rows")
+                    page._set_tests(None); page._do_refresh()
+                    page.chart_zone.set(page._zone()["id"]); page._zone_chart()
+                    if page.error.isVisible():
+                        errors.append(f"fs_zones chart: {page.error.text()}")
             if key == "fs_opt":
                 page.run()
                 if page.error.isVisible():
                     errors.append(f"fs_opt: {page.error.text()}")
+                # fixed face / core-side plies, a second material, a custom angle; then adopt the lightest
+                page._add_fixed("outer"); page.outer.item(0, 1).setText("45")
+                page._add_fixed("inner")
+                ud = next(x["id"] for x in page.store.p["plies"] if "ud" in x["id"])
+                page._do_refresh()
+                box = dict(page.mats.boxes)[ud]
+                box.click()  # a real click on an unticked material
+                if ud not in page._o()["materials"]:
+                    errors.append("fs_opt: clicking a material did not select it")
+                page.angs["pm21"].click()
+                if "pm21" not in page._o()["angles"] or not any("±21°" in l for l, _d in fs_mod.opt_options(page.store.p, page._o())):
+                    errors.append("fs_opt: ±21° pair not offered")
+                page.angs["pm21"].click()
+                page.custom.setText("15"); page.custom.editingFinished.emit()
+                page._o()["nMax"] = 2; page._do_refresh()
+                page.run()
+                if page.error.isVisible() or not page.passing:
+                    errors.append(f"fs_opt (fixed plies): {page.error.text() or 'nothing passes'}")
+                else:
+                    d = page.describe(page.passing[0])
+                    if not (d.startswith("+45°") and d.endswith(page.describe(page.passing[0]).split(" | ")[-1])):
+                        errors.append(f"fs_opt describe: {d}")
+                    n_lam = len(page.store.p["laminates"]); page.adopt(0)
+                    lam = page.store.p["laminates"][-1]
+                    if len(page.store.p["laminates"]) != n_lam + 1 or lam["layers"][0]["angle"] != 45.0:
+                        errors.append(f"fs_opt adopt: {lam['layers'][:2]}")
             pump(2.5 if out_dir else 0.6)
             if page.error.isVisible():
                 errors.append(f"{key} (after actions): {page.error.text()}")

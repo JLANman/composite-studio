@@ -16,3 +16,9 @@ They ignore stacking sequence (membrane only) and are the standard tool for prel
 - No more than 4 identical plies in a row.
 - ±45° on the outer surfaces for damage tolerance and buckling.
 - Change ply angle by no more than 45° between neighbouring plies.
+
+## Further reading
+
+* Hart-Smith, L. J. (1992). The ten-percent rule for preliminary sizing of fibrous composite structures. SAWE Paper No. 2054.
+* Kassapoglou, C. (2013). *Design and Analysis of Composite Structures: With Applications to Aerospace Structures*, 2nd ed. Wiley.
+* Daniel, I. M., Ishai, O. (2006). *Engineering Mechanics of Composite Materials*, 2nd ed. Oxford University Press.

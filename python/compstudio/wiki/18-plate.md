@@ -36,3 +36,10 @@ The built-in test suite checks the Ritz solver against both, plus $w = 0.00406\,
 ## Limits
 
 Small deflection (a warning is shown if $|w| > h/2$); no imperfections; in-plane edges free; no cut-outs; undamped vibration only.
+
+## Further reading
+
+* Mindlin, R. D. (1951). Influence of rotatory inertia and shear on flexural motions of isotropic, elastic plates. *Journal of Applied Mechanics*, 18(1), 31–38.
+* Whitney, J. M. (1987). *Structural Analysis of Laminated Anisotropic Plates*. Technomic.
+* Reddy, J. N. (2004). *Mechanics of Laminated Composite Plates and Shells: Theory and Analysis*, 2nd ed. CRC Press.
+* Leissa, A. W. (1969). *Vibration of Plates*. NASA SP-160.
