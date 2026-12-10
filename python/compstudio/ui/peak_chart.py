@@ -1,7 +1,7 @@
 """Perimeter shear: parsed points (all real peaks included) with the 1st and 2nd peak marked by hand.
 
 PeakChart is a native widget (clicks go straight to Python): choose which peak to mark, click a parsed point,
-← / → move the mark one parsed point (Shift: 10), the mouse wheel zooms, double-click resets the zoom.
+← / → move the mark one parsed point (Shift: 10). The chart always shows the whole curve: the mouse wheel scrolls the page.
 save_matplotlib / csv_rows export the same chart (light, report-ready) and the parsed points.
 """
 from __future__ import annotations
@@ -135,7 +135,7 @@ class PeakChart(QWidget):
         p.setClipping(False)
         p.setPen(QColor(COL1 if self.which == "p1" else COL2))
         p.drawText(QRectF(a.left(), 4, a.width(), 16), Qt.AlignLeft,
-                   f"Click a parsed point to mark the {'1st' if self.which == 'p1' else '2nd'} peak · ← → move it · wheel zooms · double-click resets")
+                   f"Click a parsed point to mark the {'1st' if self.which == 'p1' else '2nd'} peak · ← → move it (Shift: 10)")
         p.end()
 
     # ---- interaction
@@ -152,21 +152,8 @@ class PeakChart(QWidget):
             self.hover = h
             self.update()
 
-    def mouseDoubleClickEvent(self, _e):
-        self.view = None
-        self.update()
-
     def wheelEvent(self, e):
-        if self.info is None:
-            return
-        a = self._area()
-        x0, x1, _y0, _y1 = self._ranges()
-        xm = x0 + (e.position().x() - a.left()) / a.width() * (x1 - x0)
-        k = 0.8 if e.angleDelta().y() > 0 else 1.25
-        lo, hi = min(0.0, float(self.info["d"].min())), float(self.info["d"].max())
-        n0, n1 = xm - (xm - x0) * k, xm + (x1 - xm) * k
-        self.view = None if n1 - n0 >= hi - lo else (max(n0, lo), min(n1, hi))
-        self.update()
+        e.ignore()  # no zoom: the wheel scrolls the page
 
     def keyPressEvent(self, e):
         if self.info is None or e.key() not in (Qt.Key_Left, Qt.Key_Right):

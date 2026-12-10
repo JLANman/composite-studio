@@ -6,12 +6,12 @@ import math
 import os
 import traceback
 
-from PySide6.QtCore import QObject, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QPalette
 from PySide6.QtWebEngineCore import QWebEnginePage, QWebEngineSettings
 from PySide6.QtWebEngineWidgets import QWebEngineView
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QFrame, QGridLayout, QGroupBox, QHBoxLayout,
-                               QHeaderView, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QTableWidget, QTableWidgetItem,
+                               QHeaderView, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
 # ---------------------------------------------------------------- theme
@@ -181,6 +181,68 @@ class Combo(QComboBox):
         i = self.findData(k)
         if i >= 0:
             self.setCurrentIndex(i)
+
+
+class ComboSlider(QWidget):
+    """Vertical slider beside a graph that steps through the items of a Combo (e.g. the plies): drag it, use the wheel or
+    the arrow keys. The first item is at the top (ply 1 = top ply). The slider follows the combo's items, current item
+    and enabled state, and setting it picks the item in the combo (which then emits `picked` as usual)."""
+
+    def __init__(self, combo: Combo, title="Ply", short=None):
+        super().__init__()
+        self.combo, self.short = combo, short or (lambda i, _lbl: str(i + 1))
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(2, 0, 2, 0)
+        lay.setSpacing(4)
+        self.title = QLabel(title)
+        self.title.setAlignment(Qt.AlignHCenter)
+        self.title.setStyleSheet(f"color:{C['muted']}")
+        self.slider = QSlider(Qt.Vertical)
+        self.slider.setInvertedAppearance(True)  # index 0 at the top
+        self.slider.setInvertedControls(True)
+        self.slider.setTickPosition(QSlider.TicksRight)
+        self.slider.setPageStep(1)
+        self.slider.setMinimumHeight(120)
+        self.cur = QLabel("")
+        self.cur.setAlignment(Qt.AlignHCenter)
+        self.cur.setStyleSheet("font-weight:600")
+        lay.addWidget(self.title)
+        lay.addWidget(self.slider, 1, Qt.AlignHCenter)
+        lay.addWidget(self.cur)
+        self.setFixedWidth(58)
+        self.slider.valueChanged.connect(self._slid)
+        combo.currentIndexChanged.connect(lambda _i: self._sync())
+        m = combo.model()
+        for sig in (m.rowsInserted, m.rowsRemoved, m.modelReset):
+            sig.connect(lambda *_a: QTimer.singleShot(0, self._sync))
+        combo.installEventFilter(self)
+        self._sync()
+
+    def eventFilter(self, obj, ev):
+        if obj is self.combo and ev.type() == QEvent.EnabledChange:
+            self._sync()
+        return False
+
+    def _slid(self, v):
+        if self.combo.currentIndex() != v and 0 <= v < self.combo.count():
+            self.combo.setCurrentIndex(v)
+        self._label()
+
+    def _sync(self):
+        n, i = self.combo.count(), self.combo.currentIndex()
+        self.slider.blockSignals(True)
+        self.slider.setRange(0, max(n - 1, 0))
+        self.slider.setValue(max(i, 0))
+        self.slider.blockSignals(False)
+        on = self.combo.isEnabled() and n > 1
+        self.slider.setEnabled(on)
+        self.title.setEnabled(on)
+        self._label()
+
+    def _label(self):
+        i = self.combo.currentIndex()
+        self.cur.setText(self.short(i, self.combo.itemText(i)) if i >= 0 else "—")
+        self.slider.setToolTip(self.combo.itemText(i) if i >= 0 else "")
 
 
 def field(label, widget, unit=""):
@@ -433,16 +495,27 @@ class DictTable(QTableWidget):
     """Editable table bound to a list of dicts. cols: [(key, label, kind, extra)] kind in num|nums|text|combo|check|ro
     (nums: a list of numbers, typed as "275; 320" — separated by ; / or spaces, comma or point as decimal mark).
     For combo, extra is a callable returning [(id, label)]. Rows with builtIn=True are read-only.
-    Emits edited(row_dict, key) after a value is written into the dict."""
+    Emits edited(row_dict, key) after a value is written into the dict.
+    movable_rows: rows can be dragged by their number on the left (the bound list is reordered in place); emits moved(old, new)."""
     edited = Signal(object, str)
+    moved = Signal(int, int)
 
-    def __init__(self, cols, rows=None, readonly_key="builtIn"):
+    def __init__(self, cols, rows=None, readonly_key="builtIn", movable_rows=False, row_label=None):
         super().__init__()
         self.cols = cols
         self.rows = []
         self.ro_key = readonly_key
+        self.movable_rows = movable_rows
+        self.row_label = row_label or (lambda i: str(i + 1))
         self.setAlternatingRowColors(True)
-        self.verticalHeader().setVisible(False)
+        vh = self.verticalHeader()
+        vh.setVisible(movable_rows)
+        if movable_rows:
+            vh.setSectionsMovable(True)
+            vh.setDefaultAlignment(Qt.AlignCenter)
+            vh.setCursor(Qt.OpenHandCursor)
+            vh.setToolTip("Drag a row by its number to move it")
+            vh.sectionMoved.connect(self._row_dragged)
         self.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.setColumnCount(len(cols))
         self.setHorizontalHeaderLabels([c[1] for c in cols])
@@ -470,6 +543,8 @@ class DictTable(QTableWidget):
         self._building = True
         self.rows = rows
         self.setRowCount(len(rows))
+        if self.movable_rows:
+            self.setVerticalHeaderLabels([f"⠿ {self.row_label(i)}" for i in range(len(rows))])
         combo_w = {}
         for r, d in enumerate(rows):
             ro = bool(d.get(self.ro_key))
@@ -549,6 +624,24 @@ class DictTable(QTableWidget):
         else:
             v = txt
         self._set(d, key, v)
+
+    def _row_dragged(self, _logical, old, new):
+        """A row was dropped at another place: put the header back in order, move the dict in the bound list, rebuild."""
+        vh = self.verticalHeader()
+        vh.blockSignals(True)
+        vh.moveSection(new, old)
+        vh.blockSignals(False)
+        if old == new or not (0 <= old < len(self.rows)) or not (0 <= new < len(self.rows)):
+            return
+        self.move_row(old, new)
+
+    def move_row(self, old, new):
+        """Move row `old` to position `new` in the bound list (in place), rebuild and keep it selected."""
+        d = self.rows.pop(old)
+        self.rows.insert(new, d)
+        self.set_rows(self.rows)
+        self.selectRow(new)
+        self.moved.emit(old, new)
 
     def selected_index(self):
         r = self.currentRow()

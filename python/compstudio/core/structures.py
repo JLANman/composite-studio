@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from .clt import Lamina, Laminate, LoadCase, Qbar, Qmat, build_laminate, eng_constants
+from .clt import Lamina, Laminate, LoadCase, Qbar, Qmat, build_laminate, eng_constants, solve_response
 from .failure import first_ply_failure
 from .sandwich import BEAM_CASE
 
@@ -58,29 +58,106 @@ def laminate_beam(L: Laminate, b, span, P, case_id="ss-center", wide=False, supp
 
 
 # ---------------- thin-walled tube ----------------
-def tube_analysis(L: Laminate, R, length, p=0.0, F=0.0, T=0.0, M=0.0, dT=0.0, closed_ends=True, crit="tsaiWu"):
-    """Thin-walled laminated tube, membrane resultants scanned around the circumference + SP-8007 buckling."""
+def _tube_N(R, phi_deg, p, F, T, M, closed_ends):
+    """Membrane resultants (Nx, Nθ, Nxθ) [N/mm] of a thin-walled tube at circumferential angle φ (φ = 0: tension side of M)."""
+    c = math.cos(math.radians(phi_deg))
+    Nx = F / (2 * math.pi * R) + (p * R / 2 if closed_ends else 0) + M * c / (math.pi * R * R)
+    return (Nx, p * R, T / (2 * math.pi * R * R))
+
+
+def tube_analysis(L: Laminate, R, length, p=0.0, F=0.0, T=0.0, M=0.0, dT=0.0, closed_ends=True, crit="tsaiWu", K=1.0):
+    """Thin-walled laminated tube: membrane resultants scanned around the circumference (first-ply SF), local shell
+    buckling (NASA SP-8007: axial, bending, torsion, external pressure), and Euler column buckling of the whole tube
+    under the axial force F (effective length K·length).
+
+    p > 0 is internal pressure, p < 0 external pressure."""
+    if R <= 0 or length <= 0:
+        raise ValueError("Radius and length must be > 0 mm")
     stations = []
     for phi in range(0, 360, 10):
-        c = math.cos(math.radians(phi))
-        Nx = F / (2 * math.pi * R) + (p * R / 2 if closed_ends else 0) + M * c / (math.pi * R * R)
-        r = first_ply_failure(L, LoadCase(N=(Nx, p * R, T / (2 * math.pi * R * R)), dT=dT), crit, residual_as_prestress=True)
+        r = first_ply_failure(L, LoadCase(N=_tube_N(R, phi, p, F, T, M, closed_ends), dT=dT), crit, residual_as_prestress=True)
         stations.append(dict(phi=phi, SF=r.SF, ply=r.governing.index if r.governing else -1, mode=r.governing.mode if r.governing else "-"))
     worst = min(stations, key=lambda s: s["SF"])
     t = L.h
-    ph = math.sqrt(R / t) / 16
-    gA, gB, gT = 1 - 0.901 * (1 - math.exp(-ph)), 1 - 0.731 * (1 - math.exp(-ph)), 0.67
-    A, D = L.A, L.D
-    Ncl = 2 / R * math.sqrt(math.sqrt(D[0, 0] * D[1, 1]) * (A[0, 0] * A[1, 1] - A[0, 1] ** 2) / math.sqrt(A[0, 0] * A[1, 1]))
     e = eng_constants(L)
+    A, D = L.A, L.D
+    # ---- local shell buckling, SP-8007 (smeared orthotropic wall, empirical knock-downs)
+    ph = math.sqrt(R / t) / 16
+    gA, gB, gT, gP = 1 - 0.901 * (1 - math.exp(-ph)), 1 - 0.731 * (1 - math.exp(-ph)), 0.67, 0.56
+    Ncl = 2 / R * math.sqrt(math.sqrt(D[0, 0] * D[1, 1]) * (A[0, 0] * A[1, 1] - A[0, 1] ** 2) / math.sqrt(A[0, 0] * A[1, 1]))
     tau_cr = 0.747 * gT * math.sqrt(e["Ex"] * e["Ey"]) * (t / R) ** 1.25 * math.sqrt(R / length)
+    Tcr = tau_cr * t * 2 * math.pi * R * R
+    # external (lateral) pressure: moderate length (Windenburg–Trilling, orthotropic) or a long tube (ring, n = 2)
+    nu_f = max(1 - e["nuxy"] * e["nuyx"], 0.05)
+    p_mod = 0.86 * (e["Ey"] ** 3 * e["Ex"]) ** 0.25 * t ** 2.5 / (nu_f ** 0.75 * length * R ** 1.5)
+    p_long = 3 * D[1, 1] / R ** 3
+    pcr = gP * max(p_mod, p_long)
     Nax = max(0.0, -(F / (2 * math.pi * R) + (p * R / 2 if closed_ends else 0)))
     Nb = abs(M) / (math.pi * R * R)
-    Tcr = tau_cr * t * 2 * math.pi * R * R
-    buck = dict(axialNcr=gA * Ncl, bendNcr=gB * Ncl, gammaA=gA, gammaB=gB, PcrAxial=gA * Ncl * 2 * math.pi * R,
-                McrBend=gB * Ncl * math.pi * R * R, Tcr=Tcr,
-                interaction=Nax / (gA * Ncl) + Nb / (gB * Ncl) + (abs(T) / Tcr) ** 2)
-    return dict(stations=stations, worst=worst, buckling=buck, mass_per_m=L.areal_mass * 2 * math.pi * R / 1000)
+    p_ext = max(0.0, -p)
+    Ra, Rb, Rt, Rp = Nax / (gA * Ncl), Nb / (gB * Ncl), abs(T) / Tcr, p_ext / pcr
+    buck = dict(axialNcr=gA * Ncl, bendNcr=gB * Ncl, gammaA=gA, gammaB=gB, gammaP=gP, PcrAxial=gA * Ncl * 2 * math.pi * R,
+                McrBend=gB * Ncl * math.pi * R * R, Tcr=Tcr, pcr=pcr, Ra=Ra, Rb=Rb, Rt=Rt, Rp=Rp,
+                interaction=Ra + Rb + Rt ** 2 + Rp)
+    # ---- Euler column buckling of the tube (thin-walled section, axial wall modulus)
+    EI = e["Ex"] * math.pi * R ** 3 * t
+    P_E = math.pi ** 2 * EI / (K * length) ** 2
+    P_comp = max(0.0, -F)
+    column = dict(EI=EI, K=K, PE=P_E, Pcomp=P_comp, SF=P_E / P_comp if P_comp > 0 else math.inf)
+    warn = []
+    if R / t < 10:
+        warn.append(f"R/t = {R / t:.1f} < 10: the wall is not thin, so thin-walled tube theory is inaccurate")
+    if worst["SF"] < 1:
+        warn.append("First-ply failure (SF < 1)")
+    if buck["interaction"] >= 1:
+        warn.append("Local shell buckling (interaction ≥ 1)")
+    if column["SF"] < 1:
+        warn.append("Column (Euler) buckling (SF < 1)")
+    return dict(stations=stations, worst=worst, buckling=buck, column=column, warnings=warn, t=t,
+                mass_per_m=L.areal_mass * 2 * math.pi * R / 1000)
+
+
+def tube_field(L: Laminate, R, length, p=0.0, F=0.0, T=0.0, M=0.0, dT=0.0, closed_ends=True, crit="tsaiWu", n_phi=73, n_x=31):
+    """Fields of a thin-walled tube on its (x, φ) surface for the 3D and unfolded views.
+
+    The tube is clamped at x = 0 and loaded at x = length (constant F, T, M along it). Returns the grids x [mm] and
+    φ [deg] and per point: SF (first ply) and SF_ply [n_ply, n_φ] of each ply, mid-surface strains ex, eth, gxth and at
+    the mid-thickness of each ply ex_ply, eth_ply, gxth_ply (differ only with wall curvature, e.g. unsymmetric walls), ply stresses s1/s2/t12 [n_ply, ...] at mid-ply
+    (incl. thermal residual stress), and the displacements ux (axial), uth (circumferential, twist), w (radial),
+    v (beam deflection of the axis in y) and the global vector (uX, uY, uZ) with its magnitude umag [mm]."""
+    phi = np.linspace(0.0, 360.0, n_phi)
+    x = np.linspace(0.0, float(length), n_x)
+    n_ply = len(L.plies)
+    SF = np.empty(n_phi); gov = np.empty(n_phi, dtype=int)
+    eps = np.empty((n_phi, 3)); s12 = np.full((n_ply, n_phi, 3), np.nan)
+    sf_ply = np.full((n_ply, n_phi), np.nan); e_ply = np.full((n_ply, n_phi, 3), np.nan)
+    for j, ph in enumerate(phi):
+        lc = LoadCase(N=_tube_N(R, ph, p, F, T, M, closed_ends), dT=dT)
+        r = first_ply_failure(L, lc, crit, residual_as_prestress=True)
+        SF[j] = r.SF; gov[j] = r.governing.index if r.governing else -1
+        for pf in r.plies:
+            sf_ply[pf.index, j] = pf.SF
+        resp = solve_response(L, lc)
+        eps[j] = resp.eps0
+        for pr in resp.plies:
+            s12[pr.index, j] = pr.stress12[1]
+            e_ply[pr.index, j] = pr.strainG[1]
+    th = np.radians(phi)
+    # beam curvature from the strain difference across the section (tension at φ = 0, i.e. +y)
+    i0, i180 = 0, int(np.argmin(np.abs(phi - 180)))
+    kappa = (eps[i0, 0] - eps[i180, 0]) / (2 * R)
+    X = x[:, None]
+    ux = X * eps[None, :, 0]
+    uth = X * eps[None, :, 2]
+    w = np.broadcast_to(R * eps[None, :, 1], ux.shape)
+    v = np.broadcast_to(-kappa * X ** 2 / 2, ux.shape)
+    uY = w * np.cos(th)[None, :] - uth * np.sin(th)[None, :] + v
+    uZ = w * np.sin(th)[None, :] + uth * np.cos(th)[None, :]
+    umag = np.sqrt(ux ** 2 + uY ** 2 + uZ ** 2)
+    return dict(x=x, phi=phi, SF=SF, gov=gov, ex=eps[:, 0], eth=eps[:, 1], gxth=eps[:, 2], SF_ply=sf_ply,
+                ex_ply=e_ply[:, :, 0], eth_ply=e_ply[:, :, 1], gxth_ply=e_ply[:, :, 2],
+                s1=s12[:, :, 0], s2=s12[:, :, 1], t12=s12[:, :, 2], kappa=kappa,
+                ux=ux, uth=uth, w=np.array(w), v=np.array(v), uX=ux, uY=uY, uZ=uZ, umag=umag)
 
 
 # ---------------- open hole ----------------

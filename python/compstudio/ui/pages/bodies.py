@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QCheckBox
 from ... import project as prj
 from ...core.clt import build_laminate, ply_to_lamina
 from ...core.failure import CRITERIA, MODE_LABEL, MODES, laminate_failure_body, laminate_sf_directions, strength_ratio
-from ..common import (PALETTE, Combo, Flow, Num, Page, PlotView, Row, Tiles, card, layout, note, scene, tabs, tone_sf, vbox)
+from ..common import (PALETTE, Combo, ComboSlider, Flow, Num, Page, PlotView, Row, Tiles, card, hbox, layout, note, scene, tabs, tone_sf, vbox)
 
 MODE_COL = {0: "#555b66", 1: "#4f8cff", 2: "#1f4fb8", 3: "#f3b24a", 4: "#b8731f", 5: "#3ccf91", 6: "#ff8f4f", 7: "#ff5c8a", 8: "#b57bff"}
 COMP = [(0, "Nx"), (1, "Ny"), (2, "Nxy"), (3, "Mx"), (4, "My"), (5, "Mxy")]
@@ -63,7 +63,7 @@ class BodiesPage(Page):
         ply_tab = vbox(card("", f, Row(*self.chk.values()),
                             note("One criterion: the surface is coloured by failure mode. Several: each body gets one colour so you can compare. "
                                  "The white marker is the stress point; the dashed ray shows where it would reach the first body."),
-                            self.plyTiles), self.pPly)
+                            self.plyTiles), hbox(self.pPly, ComboSlider(self.ply, "Ply\nmaterial"), stretches=[1, 0]))
         # ---- laminate body
         g = Flow(6)
         self.lam = g.add("Laminate", Combo(width=280))

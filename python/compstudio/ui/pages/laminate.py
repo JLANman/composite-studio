@@ -90,13 +90,15 @@ class LaminatePage(Page):
         self.code.returnPressed.connect(self.apply_code)
         self.codemat = Combo(width=260)
         self.rot = Num(45, 60)
-        self.layers = DictTable([("mat", "Material", "combo", self.mat_items), ("angle", "Angle [°]", "num"), ("t", "t override [mm]", "num")])
+        self.layers = DictTable([("mat", "Material", "combo", self.mat_items), ("angle", "Angle [°]", "num"), ("t", "t override [mm]", "num")],
+                                movable_rows=True)
         self.layers.edited.connect(lambda _d, _k: self._changed())
+        self.layers.moved.connect(lambda _a, _b: self.store.touch(self))
         ed = vbox(Row(self.code, self.codemat, button("Apply layup code", self.apply_code, primary=True)),
                   Row(button("+ Ply", self.add_ply), button("Delete ply", self.del_ply, danger=True), button("▲", lambda: self.move(-1)),
                       button("▼", lambda: self.move(1)), button("Reverse", self.reverse), button("Make symmetric", self.mirror),
                       button("Rotate all by", self.rotate), self.rot),
-                  self.layers, note("Ply 1 is the top ply (z up from the mid-plane). Leave “t override” blank to use the material thickness. "
+                  self.layers, note("Ply 1 is the top ply (z up from the mid-plane). <b>Drag a ply by its number (⠿) to move it</b>, or use ▲ ▼. Leave “t override” blank to use the material thickness. "
                                     "Cores can be placed in a laminate too (e.g. a full sandwich stack)."))
         self.add(hbox(card("Laminates", left), card("Stacking sequence", ed), stretches=[0, 1]))
         self.tiles = Tiles(6)

@@ -206,6 +206,72 @@ for _g, pages in NAV:
                 cp.table.selectRow(0); cp._open_panel(0)
                 if page.error.isVisible():
                     errors.append(f"testdata/corr: {page.error.text()}")
+            if key == "laminate":
+                # drag ply 1 by its row number onto row 3 (real mouse events on the row header)
+                from PySide6.QtTest import QTest
+                from PySide6.QtCore import QPoint
+                _t = page.layers; _L = page.cur()["layers"]
+                _before = [dict(x) for x in _L]
+                _t.resize(600, 400); _t.show(); app.processEvents()
+                _vh = _t.verticalHeader(); _vp = _vh.viewport()
+                _p0 = QPoint(_vh.width() // 2, _vh.sectionViewportPosition(0) + _vh.sectionSize(0) // 2)
+                _p2 = QPoint(_vh.width() // 2, _vh.sectionViewportPosition(2) + _vh.sectionSize(2) * 3 // 4)
+                QTest.mousePress(_vp, Qt.LeftButton, Qt.NoModifier, _p0)
+                for _k in range(1, 11):
+                    QTest.mouseMove(_vp, _p0 + (_p2 - _p0) * _k / 10)
+                QTest.mouseRelease(_vp, Qt.LeftButton, Qt.NoModifier, _p2)
+                app.processEvents()
+                if [x["angle"] for x in _L] != [x["angle"] for x in _before[1:3] + _before[:1] + _before[3:]]:
+                    errors.append(f"laminate: ply drag gave {[x['angle'] for x in _L]} from {[x['angle'] for x in _before]}")
+                _t.move_row(2, 0)
+                if [x["angle"] for x in _L] != [x["angle"] for x in _before]:
+                    errors.append("laminate: move_row back")
+                if [_vh.visualIndex(i) for i in range(_t.rowCount())] != list(range(_t.rowCount())):
+                    errors.append("laminate: row header left out of order")
+            if key == "bodies":
+                _sl = [w for w in page.findChildren(__import__("compstudio.ui.common", fromlist=["ComboSlider"]).ComboSlider)]
+                if not _sl or _sl[0].slider.maximum() != page.ply.count() - 1:
+                    errors.append("bodies: ply slider missing or wrong range")
+                else:
+                    _sl[0].slider.setValue(1)
+                    if page.ply.currentIndex() != 1:
+                        errors.append("bodies: slider did not pick the ply material")
+            if key == "tube":
+                # every quantity in the 3D and the unfolded view; external pressure and column buckling
+                page.p.set(-0.2); page.p.value.emit(-0.2); page._do_refresh()
+                for _v in ("3d", "2d"):
+                    page.view.set(_v)
+                    for _q in [page.qty.itemData(i) for i in range(page.qty.count())]:
+                        page.qty.set(_q); page._field_view()
+                        if page.error.isVisible():
+                            errors.append(f"tube {_v}/{_q}: {page.error.text()}")
+                # the ply slider: every per-ply quantity, dragged with the mouse; "All plies" at the top
+                from PySide6.QtTest import QTest
+                from PySide6.QtCore import QPoint
+                _s = page.ply_slider; _sl = _s.slider
+                page.view.set("2d"); page.qty.set("SF"); page._field_view()
+                _s.resize(58, 400); _s.show(); app.processEvents()
+                if not _sl.isEnabled() or _sl.maximum() != page.ply.count() - 1 or page.ply.id() != "all":
+                    errors.append(f"tube: ply slider state for SF ({_sl.isEnabled()}, {_sl.maximum()}, {page.ply.id()})")
+                _hx = _sl.width() // 2
+                QTest.mousePress(_sl, Qt.LeftButton, Qt.NoModifier, QPoint(_hx, 8))
+                for _k in range(1, 21):
+                    QTest.mouseMove(_sl, QPoint(_hx, 8 + (_sl.height() - 16) * _k // 20))
+                QTest.mouseRelease(_sl, Qt.LeftButton, Qt.NoModifier, QPoint(_hx, _sl.height() - 8))
+                app.processEvents()
+                if page.ply.currentIndex() != page.ply.count() - 1:
+                    errors.append(f"tube: dragging the ply slider picked {page.ply.currentIndex()} of {page.ply.count()}")
+                for _q in ("SF", "ex", "s1", "t12"):
+                    page.qty.set(_q); page._field_view()
+                    _v1 = page._field_values(_q).copy(); _sl.setValue(1); _v0 = page._field_values(_q)
+                    if not _sl.isEnabled() or _v1.shape != _v0.shape:
+                        errors.append(f"tube: ply slider with {_q}")
+                _sl.setValue(1)
+                page.qty.set("umag"); page._field_view()
+                if _sl.isEnabled():
+                    errors.append("tube: ply slider enabled for the deflection")
+                _sl.setValue(0)
+                page.view.set("3d"); page.p.set(0); page.p.value.emit(0.0); page._do_refresh()
             if key == "fs_zones":
                 page.zt.selectRow(2)
                 page.add_layup()

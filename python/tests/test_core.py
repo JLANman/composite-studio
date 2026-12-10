@@ -874,3 +874,30 @@ def test_panel_fixture_overrides_span():
     spans = {(r["basis"], r["panel"]["name"] if r["panel"] else None): r["ev"]["span"] for r in rows if r["ev"]}
     assert spans[("theory", None)] == p["fs"]["span"]
     assert spans[("test", "A")] == 500 and spans[("test", "B")] == 350
+
+
+def test_tube_column_external_pressure_and_field():
+    """Tube: Euler column buckling, external-pressure shell buckling (isotropic closed forms) and the surface fields."""
+    from compstudio.core.structures import tube_field
+    Li = build_laminate([(ISO, 0)] * 4)
+    t, R = Li.h, 50.0
+    # Euler: π²·E·πR³t/(K L)²
+    c = tube_analysis(Li, R, 1000, F=-1000, K=2.0)["column"]
+    near(c["PE"], math.pi ** 2 * 70000 * math.pi * R ** 3 * t / 2000 ** 2, 1e-9)
+    assert c["SF"] == pytest.approx(c["PE"] / 1000)
+    assert math.isinf(tube_analysis(Li, R, 1000, F=1000)["column"]["SF"])  # tension: no column buckling
+    # external pressure: long tube → ring buckling E t³ / (4 (1-ν²) R³); moderate length → 0.92 E (t/R)^2.5 R/L
+    long = tube_analysis(Li, R, 1e6, p=-0.01)["buckling"]
+    near(long["pcr"] / long["gammaP"], 70000 * t ** 3 / (4 * (1 - 0.09) * R ** 3), 1e-6)
+    mod = tube_analysis(Li, R, 200, p=-0.01)["buckling"]
+    assert mod["pcr"] / mod["gammaP"] == pytest.approx(0.92 * 70000 * (t / R) ** 2.5 * R / 200, rel=0.01)
+    assert mod["Rp"] == pytest.approx(0.01 / mod["pcr"]) and tube_analysis(Li, R, 200, p=0.5)["buckling"]["Rp"] == 0
+    # fields: beam curvature M/EI, tip deflection M L²/2EI, hoop strain from pressure, twist from torque
+    f = tube_field(Li, R, 500, M=1e6, T=1e5, p=0.5, closed_ends=False, n_phi=37, n_x=11)
+    EI = 70000 * math.pi * R ** 3 * t
+    near(f["kappa"], 1e6 / EI, 1e-6)
+    near(f["v"][-1, 0], -1e6 * 500 ** 2 / (2 * EI), 1e-6)
+    assert f["phi"][9] == 90 and f["eth"][9] == pytest.approx(0.5 * R / (70000 * t), rel=1e-6)  # no bending strain at φ = 90°
+    G = 70000 / 2.6
+    assert f["uth"][-1, 5] == pytest.approx(1e5 / (2 * math.pi * R * R * t * G) * 500, rel=1e-6)
+    assert f["SF"].shape == (37,) and f["s1"].shape == (4, 37) and f["umag"].shape == (11, 37)

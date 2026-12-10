@@ -5,7 +5,7 @@ A **failure body** is the closed surface of all stress (or load) states at which
 
 ## Ply failure body ($\sigma_1, \sigma_2, \tau_{12}$)
 
-For a ply material and criterion $f$, the surface is
+For a ply material and criterion $f$, the surface is (drag the **Ply material** slider beside the graph to step through the ply materials of the library)
 
 $$\{\,\boldsymbol\sigma : f(\boldsymbol\sigma) = 1\,\}.$$
 

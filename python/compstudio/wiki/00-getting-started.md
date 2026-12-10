@@ -7,7 +7,7 @@ Composite Studio is a desktop design suite for composite laminates and sandwich 
 
 1. **Library**: define plies (lamina), cores, fibres and resins. Built-ins are typical handbook values; duplicate them and replace with datasheet or coupon data.
 2. **Ply calculator / Micromechanics**: cured ply thickness, Vf, void content, and UD lamina properties from fibre + resin.
-3. **Laminate builder**: type a layup code (`[0/±45/90]s`) or edit the ply table. ABD, engineering constants and classification update live.
+3. **Laminate builder**: type a layup code (`[0/±45/90]s`) or edit the ply table. Drag a ply by its number (⠿) on the left to move it in the stack. ABD, engineering constants and classification update live.
 4. **Laminate analysis**: apply N, M, ΔT, ΔM; read ply stresses, first-ply failure (8 criteria), progressive failure, envelopes and design charts.
 5. **3D failure bodies**: ply failure surfaces in (σ1, σ2, τ12) and laminate first-ply failure bodies in any three force/moment resultants.
 6. **Structures**: plate (buckling / deflection / vibration, with 3D mode shapes), beam & column, sandwich panel, tube.

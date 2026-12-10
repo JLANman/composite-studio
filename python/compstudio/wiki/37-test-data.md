@@ -138,7 +138,7 @@ The card *Perimeter shear — parsed points & peaks* parses the selected panel's
 
 **Marking by hand.**
 1. Choose *Marking: 1st peak* or *2nd peak*.
-2. Click a parsed point. ← and → move the mark one parsed point (Shift: ten), the mouse wheel zooms, and double-click resets the zoom.
+2. Click a parsed point. ← and → move the mark one parsed point (Shift: ten). The chart always shows the whole curve; the mouse wheel scrolls the page.
 3. *Clear marks* goes back to the automatic peaks.
 
 A marked peak is drawn filled. **The marked 1st peak replaces the automatic first failure everywhere**: the panel's shear strength and test/theory ratio, the stiffness window and the energy to the first peak in *Correlation with theory*. Marks are stored with the panel and cleared when the curve is re-imported.

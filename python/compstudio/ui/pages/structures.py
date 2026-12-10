@@ -12,8 +12,8 @@ from ...core import materials as M
 from ...core.failure import CRITERIA, MODE_LABEL
 from ...core.plate import PlateInput, plate_buckling, plate_deflection, plate_vibration, section_from_laminate, validate_edges
 from ...core.sandwich import BEAM_CASES, local_limits, sandwich_beam, sandwich_column, sandwich_props, sandwich_section
-from ...core.structures import BEAM_FREQ, COLUMN_K, laminate_beam, tube_analysis
-from ..common import (C, PALETTE, Combo, Flow, Num, Page, PlotView, Row, Table, Tiles, button, card, fmt, hbox, layout, note, scene,
+from ...core.structures import BEAM_FREQ, COLUMN_K, laminate_beam, tube_analysis, tube_field
+from ..common import (C, PALETTE, Combo, ComboSlider, Flow, Num, Page, PlotView, Row, Table, Tiles, button, card, fmt, hbox, layout, note, scene,
                       tone_sf, vbox)
 
 EDGE = [("S", "Simply supported"), ("C", "Clamped"), ("F", "Free")]
@@ -375,6 +375,15 @@ class SandwichPage(Page):
                                                shapes=[dict(type="line", x0=si.c, x1=si.c, yref="paper", y0=0, y1=1, line=dict(dash="dot", color="#888"))])))
 
 
+# quantity on the tube surface: key → (label, unit, scale from the solver's units, signed)
+TUBE_QTY = [("SF", "First-ply safety factor", "", 1.0, False), ("ex", "Strain εx (axial)", "µε", 1e6, True),
+            ("eth", "Strain εθ (hoop)", "µε", 1e6, True), ("gxth", "Shear strain γxθ", "µε", 1e6, True),
+            ("s1", "Ply stress σ1 (fibre)", "MPa", 1.0, True), ("s2", "Ply stress σ2 (transverse)", "MPa", 1.0, True),
+            ("t12", "Ply stress τ12 (in-plane shear)", "MPa", 1.0, True), ("umag", "Deflection |u| (total)", "mm", 1.0, False),
+            ("w", "Radial deflection w", "mm", 1.0, True), ("ux", "Axial deflection ux", "mm", 1.0, True),
+            ("uth", "Circumferential deflection uθ (twist)", "mm", 1.0, True), ("v", "Beam deflection v (y)", "mm", 1.0, True)]
+
+
 class TubePage(Page):
     title = "Tube / pressure vessel"
     wiki = "20-tube"
@@ -385,50 +394,164 @@ class TubePage(Page):
         self.crit = f.add("Criterion", Combo(CRITERIA, "tsaiWu"))
         self.R = f.add("Mean radius R", Num(25), "mm")
         self.len = f.add("Length", Num(600), "mm")
-        self.p = f.add("Internal pressure p", Num(0), "MPa")
-        self.F = f.add("Axial force F", Num(-2000), "N")
+        self.p = f.add("Pressure p (+ in, − out)", Num(0), "MPa")
+        self.F = f.add("Axial force F (− = compr.)", Num(-2000), "N")
         self.T = f.add("Torque T", Num(150000), "N·mm")
         self.M = f.add("Bending moment M", Num(200000), "N·mm")
         self.dT = f.add("ΔT", Num(0), "K")
+        self.K = f.add("Column length factor K", Num(1.0), "")
         self.closed = QCheckBox("Closed ends (pressure end load)")
         for w in (self.lam, self.crit):
             w.picked.connect(lambda _v: self.schedule())
-        for w in (self.R, self.len, self.p, self.F, self.T, self.M, self.dT):
+        for w in (self.R, self.len, self.p, self.F, self.T, self.M, self.dT, self.K):
             w.value.connect(lambda _v: self.schedule())
         self.closed.toggled.connect(lambda _v: self.schedule())
+        self.warn = note("")
+        self.warn.setWordWrap(True)
         self.add(card("Thin-walled laminated tube (x = tube axis, ply 1 = outer)", f, self.closed,
-                      note("Membrane resultants are scanned around the circumference; bending stress peaks at φ = 0° (tension side). "
-                           "Buckling: NASA SP-8007 with empirical knock-downs.")))
+                      note("Membrane resultants are scanned around the circumference; the bending stress peaks at φ = 0° (tension side). "
+                           "Local shell buckling: NASA SP-8007 with empirical knock-downs (axial, bending, torsion, external pressure). "
+                           "Column buckling: Euler, P_E = π²·Ex·πR³t / (K·L)² (K = 1 pinned–pinned, 0.5 clamped–clamped, 2 cantilever)."),
+                      self.warn))
         self.tiles = Tiles(6)
         self.add(self.tiles)
-        self.p3d = PlotView(460)
+        # ---- surface field: 3D or unfolded, any quantity
+        self.view = Combo([("3d", "3D tube"), ("2d", "Unfolded 2D (x × φ)")], "3d")
+        self.qty = Combo([(k, l) for k, l, *_r in TUBE_QTY], "SF", width=250)
+        self.ply = Combo([], None, width=230)
+        self.deform = QCheckBox("Deformed shape (3D)")
+        self.deform.setChecked(True)
+        for w in (self.view, self.qty, self.ply):
+            w.picked.connect(lambda _v: self._field_view())
+        self.deform.toggled.connect(lambda _v: self._field_view())
+        self.p3d = PlotView(500)
+        self.fnote = note("")
+        self.fnote.setWordWrap(True)
         self.ppol = PlotView(460)
-        self.add(hbox(card("Safety factor on the tube (3D)", self.p3d), card("Safety factor around the circumference", self.ppol), stretches=[1, 1]))
+        self.ply_slider = ComboSlider(self.ply, "Ply", short=lambda _i, lbl: "All" if lbl.startswith("All") else
+                                      lbl.split(" ")[1].rstrip(":") + "\n" + lbl.split(" ")[2])
+        self.add(hbox(card("Tube field", Row(self.view, self.qty, self.ply, self.deform), hbox(self.p3d, self.ply_slider, stretches=[1, 0]), self.fnote),
+                      card("Safety factor around the circumference", self.ppol), stretches=[3, 2]))
 
     def refresh(self):
         self.lam.sync(self.lam_items(), self.lam.id() or self.store.p.get("activeLaminate"))
         L = prj.laminate(self.store.p, self.lam.id())
-        r = tube_analysis(L, self.R.get(), self.len.get(), self.p.get(), self.F.get(), self.T.get(), self.M.get(), self.dT.get(),
-                          self.closed.isChecked(), self.crit.id())
-        w, b = r["worst"], r["buckling"]
+        args = (L, self.R.get(), self.len.get(), self.p.get(), self.F.get(), self.T.get(), self.M.get(), self.dT.get(),
+                self.closed.isChecked(), self.crit.id())
+        r = tube_analysis(*args, K=self.K.get())
+        self.fld = tube_field(*args)
+        self.L = L
+        w, b, col = r["worst"], r["buckling"], r["column"]
+        inter = b["interaction"]
         self.tiles.set([("Min ply SF", w["SF"], "", tone_sf(w["SF"])), ("at φ", w["phi"], "°"), ("Governing ply", w["ply"] + 1),
-                        ("Mode", MODE_LABEL.get(w["mode"], w["mode"])), ("Buckling interaction", b["interaction"], "", "ok" if b["interaction"] < 0.67 else ("warn" if b["interaction"] < 1 else "bad")),
-                        ("Axial Pcr", b["PcrAxial"], "N"), ("Bending Mcr", b["McrBend"], "N·mm"), ("Torsion Tcr", b["Tcr"], "N·mm"),
+                        ("Mode", MODE_LABEL.get(w["mode"], w["mode"])),
+                        ("Shell buckling interaction", inter, "", "ok" if inter < 0.67 else ("warn" if inter < 1 else "bad")),
+                        ("Column buckling SF", col["SF"] if math.isfinite(col["SF"]) else "no compression", "",
+                         tone_sf(col["SF"]) if math.isfinite(col["SF"]) else None),
+                        ("Euler load P_E", col["PE"], "N"), ("Shell axial Pcr", b["PcrAxial"], "N"), ("Bending Mcr", b["McrBend"], "N·mm"),
+                        ("Torsion Tcr", b["Tcr"], "N·mm"), ("Ext. pressure pcr", b["pcr"], "MPa"), ("Wall t · R/t", f"{r['t']:.3g} · {self.R.get() / r['t']:.3g}", "mm"),
                         ("γ axial", b["gammaA"]), ("Mass", r["mass_per_m"], "kg/m")])
+        self.warn.setText("" if not r["warnings"] else f"<span style='color:{C['bad']}'>⚠ " + " · ".join(r["warnings"]) + "</span>")
+        items = [(str(pl.index), f"Ply {pl.index + 1}: {pl.angle:g}° {pl.lam.name[:18]}") for pl in L.plies if not pl.lam.is_core]
+        items = [("all", "All plies (governing / largest)")] + items
+        self.ply.sync(items, self.ply.id() if self.ply.id() in [k for k, _l in items] else "all")
         phi = np.array([s["phi"] for s in r["stations"]] + [360])
         sf = np.array([s["SF"] for s in r["stations"]] + [r["stations"][0]["SF"]])
-        sfc = np.minimum(sf, 10)
-        th = np.radians(phi)
-        x = np.linspace(0, self.len.get(), 2)
-        R = self.R.get()
-        Y = np.outer(np.ones_like(x), R * np.cos(th))
-        Z = np.outer(np.ones_like(x), R * np.sin(th))
-        X = np.outer(x, np.ones_like(th))
-        S = np.outer(np.ones_like(x), sfc)
-        lay = layout(None, legend=False, height=460)
-        lay["scene"] = scene("x (mm)", "y", "z", aspect="data")
-        lay["margin"] = dict(l=0, r=0, t=10, b=0)
-        self.p3d.show_fig(dict(data=[dict(type="surface", x=X.tolist(), y=Y.tolist(), z=Z.tolist(), surfacecolor=S.tolist(), colorscale="RdYlGn",
-                                          cmin=0, cmax=3, colorbar=dict(title=dict(text="SF"), thickness=12))], layout=lay))
-        self.ppol.show_fig(dict(data=[dict(type="scatterpolar", theta=phi.tolist(), r=sfc.tolist(), mode="lines+markers", name="SF")],
+        self.ppol.show_fig(dict(data=[dict(type="scatterpolar", theta=phi.tolist(), r=np.minimum(sf, 10).tolist(), mode="lines+markers", name="SF")],
                                 layout={**layout(None, legend=False), "polar": dict(bgcolor=C["panel"], radialaxis=dict(gridcolor=C["border"]), angularaxis=dict(gridcolor=C["border"]))}))
+        self._field_view()
+
+    PLY_KEYS = ("SF", "ex", "eth", "gxth", "s1", "s2", "t12")  # quantities that depend on the ply
+
+    def _faces(self):
+        return [pl.index for pl in self.L.plies if not pl.lam.is_core]
+
+    def _ply_grid(self, key, ply):
+        """(n_ply or 1) × n_φ values of a per-ply quantity: one ply, or all plies (ply None)."""
+        fd = self.fld
+        k = {"SF": "SF_ply", "ex": "ex_ply", "eth": "eth_ply", "gxth": "gxth_ply"}.get(key, key)
+        arr = np.asarray(fd[k])
+        return arr[[ply]] if ply is not None else arr[self._faces()]
+
+    def _field_values(self, key):
+        """(n_x × n_φ) grid of the chosen quantity in display units. Per-ply quantities: the chosen ply, or with
+        "All plies" the governing value (SF: lowest; strain: mid-surface; stress: the largest magnitude, with its sign)."""
+        fd = self.fld
+        nx = len(fd["x"])
+        _k, _l, _u, sc, _sg = next(q for q in TUBE_QTY if q[0] == key)
+        if key not in self.PLY_KEYS:
+            return np.asarray(fd[key]) * sc
+        ply = None if self.ply.id() in (None, "all") else int(self.ply.id())
+        if ply is None and key == "SF":
+            v = fd["SF"]
+        elif ply is None and key in ("ex", "eth", "gxth"):
+            v = fd[key]
+        elif ply is None:
+            g = self._ply_grid(key, None)
+            v = np.take_along_axis(g, np.nanargmax(np.abs(g), axis=0)[None, :], axis=0)[0]
+        else:
+            v = self._ply_grid(key, ply)[0]
+        if key == "SF":
+            v = np.minimum(v, 10.0)
+        return np.tile(np.asarray(v) * sc, (nx, 1))
+
+    def _field_view(self):
+        if not hasattr(self, "fld"):
+            return
+        fd, key = self.fld, self.qty.id()
+        _k, label, unit, sc, signed = next(q for q in TUBE_QTY if q[0] == key)
+        per_ply = key in self.PLY_KEYS
+        self.ply.setEnabled(per_ply)
+        self.ply.setToolTip("" if per_ply else "The deflection is the same for every ply of the thin wall")
+        self.deform.setEnabled(self.view.id() == "3d")
+        V = self._field_values(key)
+        all_ = self.ply.id() in (None, "all")
+        which = ("" if not per_ply else
+                 (" — all plies, " + {"SF": "lowest", "ex": "mid-surface", "eth": "mid-surface", "gxth": "mid-surface"}.get(key, "largest |value|")
+                  if all_ else f" — ply {int(self.ply.id()) + 1}"))
+        title = f"{label}" + (f" [{unit}]" if unit else "") + which
+        if key == "SF":  # red below 1, amber to 1.5, green above (as the result tiles); the range follows the largest SF
+            hi = float(min(10.0, max(3.0, np.nanmax(V), np.nanmax(self._ply_grid("SF", None)))))  # same range for every ply
+            a1, a15 = 1 / hi, 1.5 / hi
+            cs = dict(colorscale=[[0, "#d73027"], [a1, "#f46d43"], [a1, "#fdae61"], [a15, "#fee08b"], [a15, "#d9ef8b"], [1, "#1a7a40"]],
+                      cmin=0, cmax=hi)
+        elif signed:  # tension / positive red, compression / negative blue
+            m = float(np.nanmax(np.abs(V))) or 1.0
+            if per_ply:  # one scale for all (non-core) plies, so the colours compare while sliding through them
+                m = max(m, float(np.nanmax(np.abs(self._ply_grid(key, None)))) * sc) or 1.0
+            cs = dict(colorscale="RdBu", cmin=-m, cmax=m)  # plotly.js RdBu: blue (low) → red (high)
+        else:
+            cs = dict(colorscale="Viridis", cmin=0, cmax=float(np.nanmax(V)) or 1.0)
+        cbar = dict(title=dict(text=unit or "SF"), thickness=12)
+        x, phi, R = fd["x"], fd["phi"], self.R.get()
+        th = np.radians(phi)
+        notes = ["Clamped at x = 0, loads at x = L (F, T and M constant along the tube). φ = 0° is the tension side of M (+y)."]
+        if self.view.id() == "3d":
+            X = np.tile(x[:, None], (1, len(phi)))
+            Y = np.tile(R * np.cos(th)[None, :], (len(x), 1))
+            Z = np.tile(R * np.sin(th)[None, :], (len(x), 1))
+            if self.deform.isChecked():
+                um = float(np.max(fd["umag"]))
+                k = max(1.0, 0.15 * R / um) if um > 0 else 0.0  # small deflections enlarged, large ones true to scale
+                X, Y, Z = X + k * fd["uX"], Y + k * fd["uY"], Z + k * fd["uZ"]
+                notes.append(f"Deformed shape drawn {'true to scale' if k == 1 else f'{k:.3g}× enlarged'} (max |u| = {um:.3g} mm).")
+            lay = layout(None, legend=False, height=500)
+            lay["scene"] = scene("x (mm)", "y", "z", aspect="data")
+            lay["margin"] = dict(l=0, r=0, t=26, b=0)
+            lay["title"] = dict(text=title, x=0.02, font=dict(size=12))
+            fig = dict(data=[dict(type="surface", x=X.tolist(), y=Y.tolist(), z=Z.tolist(), surfacecolor=V.tolist(), colorbar=cbar,
+                                  hovertemplate=f"{label}: %{{surfacecolor:.4g}} {unit}<extra></extra>", **cs)], layout=lay)
+        else:
+            lay = layout(title, "x along the tube (mm)", "φ around the circumference (°)", height=500, legend=False)
+            lay["yaxis"].update(tickvals=[0, 90, 180, 270, 360], range=[0, 360])
+            s_len = 2 * math.pi * R
+            notes.append(f"Unfolded wall: cut along φ = 0° / 360°; the circumference is {s_len:.4g} mm (s = R·φ), the length {x[-1]:.4g} mm.")
+            hm = dict(colorscale=cs["colorscale"], zmin=cs["cmin"], zmax=cs["cmax"], reversescale=cs.get("reversescale", False))
+            fig = dict(data=[dict(type="heatmap", x=x.tolist(), y=phi.tolist(), z=V.T.tolist(), colorbar=cbar, zsmooth="best",
+                                  hovertemplate=f"x %{{x:.4g}} mm · φ %{{y:.0f}}°<br>{label}: %{{z:.4g}} {unit}<extra></extra>", **hm)], layout=lay)
+            if key == "SF":
+                j = int(np.argmin(fd["SF"]))
+                fig["data"].append(dict(type="scatter", x=[x[0], x[-1]], y=[phi[j], phi[j]], mode="lines", line=dict(color=C["text"], dash="dot"),
+                                        hoverinfo="skip"))
+        self.p3d.show_fig(fig)
+        self.fnote.setText(" ".join(notes))
