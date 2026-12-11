@@ -40,7 +40,7 @@ def flat_surface(X, Y, Z, name, color, opacity):
 
 class BodiesPage(Page):
     title = "3D failure bodies"
-    wiki = "25-failure-bodies"
+    wiki = "5-07-failure-bodies"
 
     def build(self):
         # ---- ply body

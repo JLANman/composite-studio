@@ -47,7 +47,7 @@ class _SectionPicker:
 
 class PlatePage(Page, _SectionPicker):
     title = "Plate — buckling · deflection · vibration"
-    wiki = "18-plate"
+    wiki = "6-05-plate"
 
     def build(self):
         f = Flow(6)
@@ -151,7 +151,7 @@ class PlatePage(Page, _SectionPicker):
 
 class BeamPage(Page, _SectionPicker):
     title = "Beam / column"
-    wiki = "15-beam"
+    wiki = "6-02-beam"
 
     def build(self):
         f = Flow(6)
@@ -237,7 +237,7 @@ def sandwich_figure(s, p, title=None):
 
 class SandwichPage(Page):
     title = "Sandwich panels"
-    wiki = "17-sandwich-panel"
+    wiki = "6-04-sandwich-panel"
 
     def build(self):
         self.list = QListWidget()
@@ -387,7 +387,7 @@ TUBE_QTY = [("SF", "First-ply safety factor", "", 1.0, False), ("ex", "Strain ε
 
 class TubePage(Page):
     title = "Tube / pressure vessel"
-    wiki = "20-tube"
+    wiki = "6-07-tube"
 
     def build(self):
         f = Flow(6)

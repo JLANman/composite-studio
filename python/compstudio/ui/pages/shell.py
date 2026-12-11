@@ -46,7 +46,7 @@ def _show(w, on):
 
 class ShellPage(Page):
     title = "Shell — stiffness & deflection of curved surfaces (WIP)"
-    wiki = "21-shell"
+    wiki = "6-08-shell"
 
     def build(self):
         self._sup_state = {"End x = 0": "pinned", "End x = L": "pinned", "Edge x = 0": "pinned", "Edge x = L": "pinned"}

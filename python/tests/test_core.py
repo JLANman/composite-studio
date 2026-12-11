@@ -1051,3 +1051,65 @@ def test_shell_mesh_import_formats(tmp_path):
     (tmp_path / "x.step").write_text("")
     with pytest.raises(ValueError, match="Unknown mesh format"):
         S.read_mesh(tmp_path / "x.step")
+
+
+def test_joints_with_sandwich_sections():
+    from compstudio.core.structures import has_core, open_hole, skin_thickness
+    p = prj.default_project()
+    sid = p["sandwiches"][0]["id"]
+    s = prj.sandwich_input(p, sid)
+    asis, skins = prj.joint_section(p, "sw", sid), prj.joint_section(p, "skins", sid)
+    ts = build_laminate(list(s.top)).h + build_laminate(list(s.bot)).h
+    assert has_core(asis) and not has_core(skins)
+    assert asis.h == pytest.approx(ts + s.c) and skin_thickness(asis) == pytest.approx(ts) and skins.h == pytest.approx(ts)
+    # open hole: a honeycomb core adds (almost) nothing in-plane, so both give the same notched line load
+    o1, o2 = open_hole(asis, 6.35, 38.1, 1, 3.8), open_hole(skins, 6.35, 38.1, 1, 3.8)
+    assert o1["NxPSC"] == pytest.approx(o2["NxPSC"], rel=0.01) and o1["t_skin"] == pytest.approx(ts)
+    # bolted: the bolt bears on the skin next to the mating plate (single lap: the thinner skin; middle plate of a
+    # double lap: both skins); net section on both skins; the thick sandwich makes the fastener more flexible (Huth)
+    from compstudio.core.structures import face_thicknesses
+    tt, tb = face_thicknesses(asis)
+    assert tt + tb == pytest.approx(ts) and tt == pytest.approx(build_laminate(list(s.top)).h)
+    pl = lambda L: dict(L=L, Fbr=600, composite=True)
+    metal = dict(t=3, E=71000, Fbr=900, composite=False)
+    b1 = bolted_joint(pl(asis), metal, False, 1, 1, 18, 24, 15, 24, 6, "ti64", 70, 1, 1)
+    b2 = bolted_joint(pl(skins), metal, False, 1, 1, 18, 24, 15, 24, 6, "ti64", 70, 1, 1)
+    assert b1["plate1"]["t_bear"] == pytest.approx(min(tt, tb)) and b2["plate1"]["t_bear"] == pytest.approx(ts)
+    assert b1["plate1"]["sbr"] == pytest.approx(b1["Frow"] / (6 * min(tt, tb)))
+    assert b1["plate1"]["sNet"] == pytest.approx(b1["Frow"] / ((b1["w"] - 6) * ts))
+    assert b1["plate1"]["tso"] == pytest.approx(b1["Frow"] / (2 * 18 * min(tt, tb)))
+    bd = bolted_joint(pl(asis), metal, True, 1, 1, 18, 24, 15, 24, 6, "ti64", 70, 1, 1)  # straps on both faces
+    assert bd["plate1"]["t_bear"] == pytest.approx(ts)
+    bd2 = bolted_joint(pl(skins), pl(asis), True, 1, 1, 18, 24, 15, 24, 6, "ti64", 70, 1, 1)  # sandwich straps
+    assert bd2["plate2"]["t_bear"] == pytest.approx(min(tt, tb))
+    assert b1["kb"] < b2["kb"] and any("sandwich core" in w for w in b1["warnings"])
+    assert not any("sandwich core" in w for w in b2["warnings"])
+    thin = dict(t=1.5, E=71000, Fbr=900, composite=False)  # t/D from the skins, not the 27 mm sandwich thickness
+    assert not any("t/D" in w for w in bolted_joint(pl(asis), thin, False, 1, 1, 18, 24, 15, 24, 6, "ti64", 70, 1, 1)["warnings"])
+    # bonded: the general form reduces to Goland-Reissner for a homogeneous adherend ...
+    E, nu, t = 70000.0, 0.3, 2.0
+    G = E / 2.6
+    Liso = build_laminate([(Lamina("a", "Al", False, E, E, G, nu, G, G, t, 2.7, 1, 1, 1, 1, 1, 1), 0)])
+    Ga, Ea, ta, l, b, P = 800, 2500, 0.2, 25, 25, 5000
+    c, sb = l / 2, P / (b * t)
+    k = 1 / (1 + 2 * math.sqrt(2) * math.tanh(math.sqrt(3 * (1 - nu * nu) / 2) / t * math.sqrt(sb / E) * c))
+    bc = math.sqrt(8 * Ga * t / (E * ta)) * c / t
+    gr = sb * t / (8 * c) * (bc * (1 + 3 * k) / math.tanh(bc) + 3 * (1 - k))
+    r = bonded_joint(Liso, "single", Ga, Ea, ta, l, b, P, 30, 40)
+    assert r["k"] == pytest.approx(k, rel=1e-12) and r["tau_max"] == pytest.approx(gr, rel=1e-12)
+    # ... the skins of a sandwich bonded together are an ordinary adherend; a full sandwich is refused (load path via the core)
+    rk = bonded_joint(skins, "single", Ga, Ea, ta, l, b, P, 30, 40)
+    assert rk["tau_max"] > rk["tau_avg"] and 0 < rk["k"] < 1
+    with pytest.raises(ValueError, match="core"):
+        bonded_joint(asis, "single", Ga, Ea, ta, l, b, P, 30, 40)
+
+
+def test_wiki_figures_exist():
+    """Every image a wiki page shows is shipped in compstudio/assets (regenerate with tools/make_wiki_figures.py)."""
+    import re
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "compstudio"
+    refs = [(f.name, m) for f in (root / "wiki").glob("*.md") for m in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", f.read_text(encoding="utf-8"))]
+    assert len(refs) >= 9
+    missing = [(f, m) for f, m in refs if not (root / "assets" / m).is_file()]
+    assert not missing, missing

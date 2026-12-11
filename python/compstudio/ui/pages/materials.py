@@ -10,7 +10,7 @@ from ..common import (PALETTE, Combo, DictTable, Flow, Num, Page, PlotView, Row,
 
 class LibraryPage(Page):
     title = "Material library"
-    wiki = "00c-material-properties"
+    wiki = "1-03-material-properties"
     KINDS = [("plies", "Plies", M.PLY_FIELDS, "ply"), ("cores", "Cores", M.CORE_FIELDS, "core"),
              ("fibers", "Fibres", M.FIBER_FIELDS, "fib"), ("matrices", "Resins", M.MATRIX_FIELDS, "mat")]
 
@@ -70,7 +70,7 @@ class LibraryPage(Page):
 
 class PlyCalcPage(Page):
     title = "Ply calculator"
-    wiki = "04-ply-calc"
+    wiki = "3-04-ply-calc"
 
     def build(self):
         f = Flow(4)
@@ -113,7 +113,7 @@ class PlyCalcPage(Page):
 
 class MicroPage(Page):
     title = "Micromechanics"
-    wiki = "01-micromechanics"
+    wiki = "3-01-micromechanics"
 
     def build(self):
         f = Flow(5)

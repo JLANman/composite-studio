@@ -111,7 +111,7 @@ RESULT_HEAD = ["Zone", "Sandwich panel", "Height mm", "Span mm", "Basis", "Resul
 
 class ZonesPage(Page):
     title = "SES zones & structural equivalency"
-    wiki = "30-fs-overview"
+    wiki = "8-01-fs-overview"
 
     def build(self):
         f = Flow(6)
@@ -518,7 +518,7 @@ def wip_banner(text):
 
 class OptimiserPage(Page):
     title = "Minimum-mass panel optimiser — work in progress"
-    wiki = "34-fs-optimiser"
+    wiki = "8-05-fs-optimiser"
 
     def build(self):
         o = opt_settings(self.store.p)
@@ -837,7 +837,7 @@ def insert_figure(sp, d_pot, d_bolt, r, v, d_ins=None):
 
 class InsertsPage(Page):
     title = "Inserts & hard-points (early sizing) — work in progress"
-    wiki = "32-fs-perimeter-inserts"
+    wiki = "8-03-fs-perimeter-inserts"
 
     def build(self):
         self.add(wip_banner("The insert sizing is still being developed: its inputs, formulas and the 3D view may change, and the screening "
@@ -881,7 +881,7 @@ class InsertsPage(Page):
 
 class RulesPage(Page):
     title = "Assumptions & rules"
-    wiki = "33-fs-design-guide"
+    wiki = "8-04-fs-design-guide"
 
     def build(self):
         self.add(card("How to use the Formula Student suite", note(

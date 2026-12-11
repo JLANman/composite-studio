@@ -299,3 +299,18 @@ def sandwich(p: dict, sw_id: str):
     s = sandwich_input(p, sw_id)
     return s, sandwich_props(s)
 
+
+SECTION_KINDS = [("lam", "Solid laminate"), ("sw", "Sandwich panel — as is (with core)"),
+                 ("skins", "Sandwich panel — skins only (core removed, skins bonded)")]
+
+
+def joint_section(p: dict, kind: str, sec_id: str):
+    """Laminate of a joint plate: a laminate; a sandwich panel as is (top face, core, bottom face); or its two skins
+    bonded directly together without the core (e.g. where the core is cut out and the skins are laid onto each other)."""
+    if kind == "lam":
+        return laminate(p, sec_id)
+    s = sandwich_input(p, sec_id)
+    if kind == "skins":
+        return build_laminate(list(s.top) + list(s.bot))
+    return sandwich_props(s).full
+

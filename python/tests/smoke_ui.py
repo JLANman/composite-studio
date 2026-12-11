@@ -272,6 +272,18 @@ for _g, pages in NAV:
                     errors.append("tube: ply slider enabled for the deflection")
                 _sl.setValue(0)
                 page.view.set("3d"); page.p.set(0); page.p.value.emit(0.0); page._do_refresh()
+            if key in ("openhole", "bolted", "bonded"):
+                # every section kind: laminate, sandwich as is, sandwich skins only (and a metal / sandwich plate 2)
+                _secs = [page.p1, page.p2] if key == "bolted" else [page.sec]
+                for _sec in _secs:
+                    for _k in [_sec.kind.itemData(i) for i in range(_sec.kind.count())]:
+                        _sec.kind.set(_k); page._do_refresh()
+                        if page.error.isVisible():
+                            errors.append(f"{key} {_k}: {page.error.text()}")
+                        if _k == "sw" and key == "bolted" and not any("t · skins" in page.tiles.g.itemAt(i).widget().findChildren(
+                                __import__("PySide6.QtWidgets", fromlist=["QLabel"]).QLabel)[0].text() for i in range(page.tiles.g.count())):
+                            errors.append("bolted: no skin thickness tile for a sandwich plate")
+                    _sec.kind.set("metal" if _sec is getattr(page, "p2", None) else "lam"); page._do_refresh()
             if key == "shell":
                 # every shape and element type, every quantity in 3D and unfolded 2D, a sandwich, an imported mesh
                 import tempfile as _tf

@@ -47,7 +47,7 @@ def thickness_fig(title, xlabel, z, series, z_ifaces):
 
 class AnalysisPage(Page):
     title = "Laminate analysis"
-    wiki = "08-response"
+    wiki = "5-01-response"
 
     def build(self):
         f = Flow(6)

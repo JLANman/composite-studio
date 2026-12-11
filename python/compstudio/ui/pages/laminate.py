@@ -74,7 +74,7 @@ def matrix_rows(Mx, labels=None, sig=4):
 
 class LaminatePage(Page):
     title = "Laminate builder"
-    wiki = "05-clt"
+    wiki = "4-01-clt"
 
     def build(self):
         self.list = QListWidget()

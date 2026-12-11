@@ -172,12 +172,31 @@ def fwc(D, W):
     return (2 + (1 - r) ** 3) / (3 * (1 - r))
 
 
+def skin_thickness(L: Laminate) -> float:
+    """Load-bearing thickness: all plies except core layers (= h for a solid laminate)."""
+    return sum(p.lam.t for p in L.plies if not p.lam.is_core)
+
+
+def has_core(L: Laminate) -> bool:
+    return any(p.lam.is_core for p in L.plies)
+
+
+def face_thicknesses(L: Laminate) -> tuple[float, float]:
+    """(top, bottom) skin thickness of a sandwich: the plies above the first core layer and below the last one."""
+    cores = [i for i, p in enumerate(L.plies) if p.lam.is_core]
+    if not cores:
+        return L.h, 0.0
+    return (sum(p.lam.t for p in L.plies[:cores[0]]), sum(p.lam.t for p in L.plies[cores[-1] + 1:]))
+
+
 def open_hole(L: Laminate, D, W, d0, a0, crit="maxStress"):
-    """Lekhnitskii Kt, Whitney-Nuismer point/average stress criteria, isotropic finite-width correction."""
+    """Lekhnitskii Kt, Whitney-Nuismer point/average stress criteria, isotropic finite-width correction.
+    Stresses are over the skin (non-core) thickness; a sandwich's core only adds its small in-plane stiffness to A."""
     Kt = open_hole_kt(L.A)
     corr = fwc(D, W) if W > 0 else 1.0
     R = D / 2
-    s0 = first_ply_failure(L, LoadCase(N=(1, 0, 0)), crit, residual_as_prestress=False).SF / L.h
+    ts = skin_thickness(L)
+    s0 = first_ply_failure(L, LoadCase(N=(1, 0, 0)), crit, residual_as_prestress=False).SF / ts
     x1, x2 = R / (R + d0), R / (R + a0)
     psc = 2 / (2 + x1 ** 2 + 3 * x1 ** 4 - (Kt - 3) * (5 * x1 ** 6 - 7 * x1 ** 8))
     asc = 2 * (1 - x2) / (2 - x2 ** 2 - x2 ** 4 + (Kt - 3) * (x2 ** 6 - x2 ** 8))
@@ -185,7 +204,7 @@ def open_hole(L: Laminate, D, W, d0, a0, crit="maxStress"):
     q = R / xs
     prof = corr * (2 + q ** 2 + 3 * q ** 4 - (Kt - 3) * (5 * q ** 6 - 7 * q ** 8)) / 2
     return dict(KtInf=Kt, Kt=Kt * corr, sigma0=s0, sigmaPSC=psc * s0 / corr, sigmaASC=asc * s0 / corr,
-                retPSC=psc / corr, retASC=asc / corr, x=xs, ratio=prof, NxPSC=psc * s0 * L.h / corr)
+                retPSC=psc / corr, retASC=asc / corr, x=xs, ratio=prof, NxPSC=psc * s0 * ts / corr, t_skin=ts)
 
 
 # ---------------- bolted joint ----------------
@@ -193,10 +212,23 @@ FASTENERS = {"ti64": ("Ti-6Al-4V", 110000, 572), "a286": ("A-286", 201000, 655),
              "7075": ("7075-T6", 71700, 331), "2024": ("2024-T3", 72400, 283), "129": ("Steel 12.9 (ISO 898)", 205000, 730)}
 
 
-def _plate_ext(pl):
+def _plate_ext(pl, both_faces_loaded=False):
+    """(membrane stiffness E·t per width [N/mm], bearing thickness, skin thickness, total thickness [mm]) of a plate.
+
+    Sandwich: the bolt bears on the skins only, and only on the skin a mating plate presses against: both skins when
+    the sandwich is the middle plate of a double lap (straps on both faces), otherwise the one next to the mating
+    plate. The far skin gets load only through bolt bending across the unsupported core, so the thinner skin is used
+    (conservative, the side is not specified). The total thickness sets the bolt bending in Huth's flexibility."""
     if pl.get("L") is not None:
-        return eng_constants(pl["L"])["Ex"], pl["L"].h
-    return pl.get("E", 70000), pl.get("t", 3)
+        L = pl["L"]
+        ts = skin_thickness(L)
+        if has_core(L) and not both_faces_loaded:
+            tb = min(face_thicknesses(L))
+        else:
+            tb = ts
+        return 1 / L.abd[0, 0], tb, ts, L.h
+    t = pl.get("t", 3)
+    return pl.get("E", 70000) * t, t, t, t
 
 
 def bolted_joint(plate1: dict, plate2: dict, double_lap, rows, cols, e, pitch, side, row_pitch, d, fastener, F, ke, kcs, crit="maxStress"):
@@ -204,8 +236,8 @@ def bolted_joint(plate1: dict, plate2: dict, double_lap, rows, cols, e, pitch, s
     fastener shear margins. plate dict: L (Laminate) or t/E (metal), Fbr (bearing allowable), composite (bool).
     F = line load across joint width (N/mm)."""
     _n, Ef, Fsu = FASTENERS[fastener]
-    E1, t1 = _plate_ext(plate1)
-    E2, t2 = _plate_ext(plate2)
+    A1, t1, ts1, h1 = _plate_ext(plate1, both_faces_loaded=bool(double_lap))  # plate 1 = middle plate of a double lap
+    A2, t2, ts2, h2 = _plate_ext(plate2)
     W = 2 * side + (rows - 1) * row_pitch
     w = W / rows
     Ftot = F * W
@@ -213,9 +245,9 @@ def bolted_joint(plate1: dict, plate2: dict, double_lap, rows, cols, e, pitch, s
     ns = 2 if double_lap else 1
     comp = plate1.get("composite") or plate2.get("composite")
     a, b = (2 / 3, 4.2) if comp else (2 / 3, 3.0)
-    C = ((t1 + t2) / (2 * d)) ** a * (b / ns) * (1 / (t1 * E1) + 1 / (ns * t2 * E2) + 1 / (2 * t1 * Ef) + 1 / (2 * ns * t2 * Ef))
+    C = ((h1 + h2) / (2 * d)) ** a * (b / ns) * (1 / A1 + 1 / (ns * A2) + 1 / (2 * t1 * Ef) + 1 / (2 * ns * t2 * Ef))
     kb = 1 / C
-    k1, k2 = E1 * t1 * w / pitch, E2 * t2 * w * ns / pitch
+    k1, k2 = A1 * w / pitch, A2 * w * ns / pitch
     nc = cols
     K = np.zeros((2 * nc, 2 * nc)); rhs = np.zeros(2 * nc)
 
@@ -231,7 +263,8 @@ def bolted_joint(plate1: dict, plate2: dict, double_lap, rows, cols, e, pitch, s
     u = np.linalg.solve(K, rhs)
     loads = [kb * (u[i] - u[nc + i]) for i in range(nc)]
 
-    def check(pl, t, idx, bypass, is1):
+    def check(pl, t, ts, idx, bypass, is1):
+        """t: bearing (loaded skin) thickness; ts: all skins (net section, carries the by-pass load too)."""
         P = loads[idx]
         sbr = P / (d * t)
         MSbr = pl["Fbr"] * ke * (kcs if is1 else 1) / sbr - 1
@@ -239,21 +272,26 @@ def bolted_joint(plate1: dict, plate2: dict, double_lap, rows, cols, e, pitch, s
         Fs = Ftu * 0.6
         if pl.get("L") is not None:
             Lm = pl["L"]
-            Ftu = first_ply_failure(Lm, LoadCase(N=(1, 0, 0)), crit, residual_as_prestress=False).SF / Lm.h
-            Fs = first_ply_failure(Lm, LoadCase(N=(0, 0, 1)), crit, residual_as_prestress=False).SF / Lm.h
-        sNet = (bypass * w + P) / ((w - d) * t)
+            Ftu = first_ply_failure(Lm, LoadCase(N=(1, 0, 0)), crit, residual_as_prestress=False).SF / ts
+            Fs = first_ply_failure(Lm, LoadCase(N=(0, 0, 1)), crit, residual_as_prestress=False).SF / ts
+        sNet = (bypass * w + P) / ((w - d) * ts)
         tso = P / (2 * e * t)
         return dict(P=P, sbr=sbr, MSbr=MSbr, sNet=sNet, MSnet=Ftu / sNet - 1, tso=tso, MSso=Fs / tso - 1, Ftu=Ftu, Fsu=Fs)
 
-    c1 = check(plate1, t1, 0, (Frow - loads[0]) / w, True)
-    c2 = check(plate2, t2, nc - 1, (Frow - loads[-1]) / w, False)
+    c1 = check(plate1, t1, ts1, 0, (Frow - loads[0]) / w, True)
+    c2 = check(plate2, t2, ts2, nc - 1, (Frow - loads[-1]) / w, False)
+    c1["t_bear"], c2["t_bear"] = t1, t2
     tauB = max(loads) / (ns * math.pi * d ** 2 / 4)
     MSb = Fsu / tauB - 1
     warn = []
     if e / d < 3: warn.append("Edge distance e/D < 3")
     if pitch / d < 4 and nc > 1: warn.append("Pitch S/D < 4")
     if side / d < 2.5: warn.append("Side distance < 2.5 D")
-    if t1 / d > 1 / 3 or t2 / d > 1 / 3: warn.append("t/D > 1/3 — bolt bending may reduce bearing strength")
+    if ts1 / d > 1 / 3 or ts2 / d > 1 / 3: warn.append("t/D > 1/3 — bolt bending may reduce bearing strength")
+    if any(pl.get("L") is not None and has_core(pl["L"]) for pl in (plate1, plate2)):
+        warn.append("Bolt through a sandwich core: the core cannot take bearing or clamp-up — pot it or use an insert "
+                    "(Inserts & hard-points). Bearing and shear-out use the skin next to the mating plate (the thinner "
+                    "one; both for the middle plate of a double lap), net section both skins")
     margins = [("Plate 1 bearing", c1["MSbr"]), ("Plate 1 net-section", c1["MSnet"]), ("Plate 1 shear-out", c1["MSso"]),
                ("Plate 2 bearing", c2["MSbr"]), ("Plate 2 net-section", c2["MSnet"]), ("Plate 2 shear-out", c2["MSso"]),
                ("Fastener shear", MSb)]
@@ -264,30 +302,41 @@ def bolted_joint(plate1: dict, plate2: dict, double_lap, rows, cols, e, pitch, s
 
 # ---------------- bonded joint ----------------
 def bonded_joint(L: Laminate, kind, Ga, Ea, ta, l, b, P, tau_allow, peel_allow):
-    """Single-lap (Goland-Reissner) and balanced double-lap (Volkersen) adhesive shear & peel, identical adherends."""
+    """Single-lap (Goland-Reissner) and balanced double-lap (Volkersen) adhesive shear & peel, identical adherends.
+
+    Written with the adherend's membrane stiffness A = 1/a11 and bending stiffness D = 1/d11 (per width) and its
+    thickness h, so laminates whose plies differ through the thickness get their real bending stiffness; for a
+    homogeneous adherend A = E·t, D = E·t³/12 and the classic formulas result. Adherends with a core are refused."""
+    if has_core(L):
+        raise ValueError("Bonded joint: the adherend has a core. A lap bonded to one skin of a sandwich needs a model with "
+                         "the load path through the core (not included); pick “Sandwich panel — skins only” for a joint "
+                         "where the core is ramped down and the skins are bonded together, or a solid laminate.")
     e = eng_constants(L)
-    E, t, nu = e["Ex"], L.h, e["nuxy"]
+    A, Db, h, nu = 1 / L.abd[0, 0], 1 / L.abd[3, 3], L.h, e["nuxyf"]
+    Dp = Db / (1 - nu * nu)  # plate (cylindrical) bending stiffness
     if kind == "double":
         tl = P / (2 * b * l)
-        om = math.sqrt(Ga / ta * (1 / (E * t) + 2 / (E * 2 * t))) * l
+        om = math.sqrt(Ga / ta * (1 / A + 2 / (2 * A))) * l
         tmax = tl * (om / 2) / math.tanh(om / 2)
         x = np.linspace(-l / 2, l / 2, 41)
         tau = tl * (om / 2) * np.cosh(om * x / l) / math.sinh(om / 2)
         return dict(tau_avg=tl, tau_max=tmax, peel_max=0.0, k=0.0, SFshear=tau_allow / tmax, SFpeel=math.inf, x=x, tau=tau,
                     method="Volkersen (balanced double lap, shear-lag; peel neglected)")
     c = l / 2
-    sbar = P / (b * t)
-    u = math.sqrt(3 * (1 - nu * nu) / 2) / t * math.sqrt(sbar / E)
+    u = math.sqrt(P / (b * Dp)) / (2 * math.sqrt(2))
     k = 1 / (1 + 2 * math.sqrt(2) * math.tanh(u * c))
-    beta = math.sqrt(8 * Ga * t / (E * ta))
-    bc = beta * c / t
-    tmax = sbar * t / (8 * c) * (bc * (1 + 3 * k) / math.tanh(bc) + 3 * (1 - k))
-    lam = c / t * (6 * Ea * t / (E * ta)) ** 0.25
-    kp = k * c / t * math.sqrt(3 * (1 - nu * nu) * sbar / E)
+    # shear lag: membrane (2/A) and bending (h²/2D) compliance of the two adherends at the bond line (8/Et if homogeneous)
+    cm, cb = 2 / A, h * h / (2 * Db)
+    om = math.sqrt(Ga / ta * (cm + cb))  # 1/mm
+    mfr = cm / (cm + cb)  # membrane share (1/4 for a homogeneous adherend)
+    bc = om * c
+    tmax = P / (2 * b * c) * (bc * (mfr + (1 - mfr) * k) / math.tanh(bc) + (1 - mfr) * (1 - k))
+    lam = c * (Ea / (2 * ta * Db)) ** 0.25
+    kp = k * c * math.sqrt(P / (4 * b * Dp))
     den = math.sinh(2 * lam) + math.sin(2 * lam)
-    peel = sbar * (t / c) ** 2 * (lam * lam * k / 2 * (math.sinh(2 * lam) - math.sin(2 * lam)) / den
+    peel = P * h / (b * c * c) * (lam * lam * k / 2 * (math.sinh(2 * lam) - math.sin(2 * lam)) / den
                                   + lam * kp * (math.cosh(2 * lam) + math.cos(2 * lam)) / den)
     x = np.linspace(-c, c, 41)
-    tau = sbar * t / (8 * c) * (bc * (1 + 3 * k) * np.cosh(beta * x / t) / math.sinh(bc) + 3 * (1 - k))
+    tau = P / (2 * b * c) * (bc * (mfr + (1 - mfr) * k) * np.cosh(om * x) / math.sinh(bc) + (1 - mfr) * (1 - k))
     return dict(tau_avg=P / (b * l), tau_max=tmax, peel_max=peel, k=k, SFshear=tau_allow / tmax, SFpeel=peel_allow / peel,
                 x=x, tau=tau, method="Goland-Reissner (single lap)")

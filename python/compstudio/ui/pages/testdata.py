@@ -22,7 +22,7 @@ from ..import_dialog import ImportDialog
 
 class TestDataPage(Page):
     title = "Test data — panels · raw data · pictures · videos"
-    wiki = "37-test-data"
+    wiki = "8-07-test-data"
 
     def build(self):
         self._loading = False
