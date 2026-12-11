@@ -5,7 +5,7 @@ import numpy as np
 from PySide6.QtWidgets import QCheckBox
 
 from ... import project as prj
-from ...core.clt import LoadCase, build_laminate, solve_response
+from ...core.clt import LoadCase, Teps, build_laminate, solve_response
 from ...core.failure import CRITERIA, MODE_LABEL, failure_envelope, first_ply_failure, progressive_failure
 from ...core.structures import carpet, polar_stiffness
 from ..common import (C, PALETTE, Combo, Flow, Num, Page, PlotView, Row, Table, Tiles, button, card, exportable, fmt, layout,
@@ -28,21 +28,114 @@ def _midplane(v6, h):
     return _denoise(v * scale) / scale
 
 
-def thickness_fig(title, xlabel, z, series, z_ifaces):
-    """Through-thickness profile of several quantities against z. The x range is padded and always includes 0 —
-    otherwise a constant profile (vertical line) sits exactly on the plot border and is invisible.
-    Dotted lines mark the ply interfaces."""
-    vals = [_denoise(v) for v, _n in series]
-    allv = np.concatenate(vals) if vals else np.zeros(1)
-    lo, hi = min(float(allv.min()), 0.0), max(float(allv.max()), 0.0)
-    pad = 0.08 * (hi - lo) if hi > lo else 1.0
-    zmin, zmax = float(min(z_ifaces)), float(max(z_ifaces))
-    zp = 0.03 * ((zmax - zmin) or 1.0)
-    data = [dict(type="scatter", x=v.tolist(), y=[float(t) for t in z], name=n, mode="lines+markers", marker=dict(size=5), line=dict(width=2.2))
-            for v, (_v, n) in zip(vals, series)]
-    shapes = [dict(type="line", xref="paper", x0=0, x1=1, y0=float(t), y1=float(t), line=dict(color=C["border"], width=1, dash="dot")) for t in z_ifaces]
-    return dict(data=data, layout=layout(title, xlabel, "z (mm)", xaxis=dict(range=[lo - pad, hi + pad], zeroline=True, zerolinecolor="#5a6478"),
-                                         yaxis=dict(range=[zmin - zp, zmax + zp]), shapes=shapes))
+PROFILE_LABELS = {("strain", "xy"): ("εx", "εy", "γxy"), ("strain", "12"): ("ε1", "ε2", "γ12"),
+                  ("stress", "xy"): ("σx", "σy", "τxy"), ("stress", "12"): ("σ1", "σ2", "τ12")}
+
+
+def _profile_values(ply, pr, mech6, kind, axes):
+    """(total, mechanical-only) values at the top and bottom of one ply, shape (2, 3); strains in µε, stresses in MPa.
+    ply: the laminate's PlyState (for Q̄), pr: its PlyResponse."""
+    zs = pr.z[[0, 2]]
+    em = mech6[None, :3] + zs[:, None] * mech6[None, 3:]  # mechanical strain in laminate axes
+    if kind == "strain":
+        tot = (pr.strainG if axes == "xy" else pr.strain12)[[0, 2]] * 1e6
+        mech = (em if axes == "xy" else em @ Teps(pr.angle).T) * 1e6
+    else:
+        tot = (pr.stressG if axes == "xy" else pr.stress12)[[0, 2]]
+        mech = em @ ply.Qb.T if axes == "xy" else pr.mech12[[0, 2]]
+    return tot, mech
+
+
+def profile_fig(L, r, kind="strain", axes="xy", title=None, gov=None):
+    """Through-thickness profiles, one panel per component sharing the z axis.
+
+    Ply bands are shaded (cores in a different tone) and labelled with ply number and angle. Strain in laminate axes is
+    linear through the thickness; in material axes, and every stress, it jumps at the ply interfaces, so each ply is
+    drawn from its top to its bottom and consecutive plies are joined by a horizontal step. When a thermal or moisture
+    load acts, the mechanical-only part is drawn dashed: the difference is the residual (free-expansion) part.
+    gov: the governing ply of the first-ply failure check (highlighted in red), or None."""
+    labels = PROFILE_LABELS[(kind, axes)]
+    unit = "µε" if kind == "strain" else "MPa"
+    hygro = bool(np.any(np.abs(r.thermal) > 0) or np.any(np.abs(r.moisture) > 0))
+    z, tot, mech, info = [], [], [], []
+    for pr in r.plies:
+        t_, m_ = _profile_values(L.plies[pr.index], pr, r.mech, kind, axes)
+        z += [float(pr.z[0]), float(pr.z[2])]
+        tot += list(t_); mech += list(m_)
+        info += [[pr.index + 1, f"{pr.angle:g}°" if not pr.is_core else "core", pr.name]] * 2
+    tot, mech = np.array(tot), np.array(mech)
+    n, gap, right = 3, 0.045, 0.9
+    w = (right - gap * (n - 1)) / n
+    data, ann, lay_axes = [], [], {}
+    for c in range(n):
+        xa = "x" if c == 0 else f"x{c + 1}"
+        vt, vm = _denoise(tot[:, c]), _denoise(mech[:, c])
+        vals = np.concatenate([vt, vm if hygro else vt, [0.0]])
+        lo, hi = float(vals.min()), float(vals.max())
+        pad = 0.08 * (hi - lo) if hi > lo else 1.0
+        hov = f"ply %{{customdata[0]}} (%{{customdata[1]}})<br>z = %{{y:.4g}} mm<br>{labels[c]} = %{{x:.4g}} {unit}<extra>%{{fullData.name}}</extra>"
+        data.append(dict(type="scatter", x=vt.tolist(), y=z, xaxis=xa, yaxis="y", mode="lines", name="total" if hygro else labels[c],
+                         line=dict(width=2.4, color=PALETTE[c]), customdata=info, hovertemplate=hov, showlegend=False))
+        if hygro:
+            data.append(dict(type="scatter", x=vm.tolist(), y=z, xaxis=xa, yaxis="y", mode="lines", name="mechanical only",
+                             line=dict(width=1.6, color=PALETTE[c], dash="dash"), customdata=info, hovertemplate=hov,
+                             showlegend=False))
+        x0 = c * (w + gap)
+        lay_axes["xaxis" if c == 0 else f"xaxis{c + 1}"] = dict(
+            domain=[x0, x0 + w], anchor="y", range=[lo - pad, hi + pad], zeroline=True, zerolinecolor="#6a7488", zerolinewidth=1.2,
+            gridcolor=C["border"], linecolor=C["border"], title=dict(text=f"{labels[c]} ({unit})"))
+    if hygro:  # neutral legend entries for the two line styles (each panel has its own colour)
+        for nm, dash in (("total (with residual thermal/moisture part)", "solid"), ("mechanical only", "dash")):
+            data.append(dict(type="scatter", x=[None], y=[None], mode="lines", name=nm, hoverinfo="skip",
+                             line=dict(color=C["muted"], width=2, dash=dash)))
+    zmin, zmax = float(min(z)), float(max(z))
+    zp = 0.02 * ((zmax - zmin) or 1.0)
+    shapes = []
+    for k, pr in enumerate(r.plies):
+        crit = gov is not None and gov.index == pr.index
+        fill = ("rgba(255,92,92,0.16)" if crit else "rgba(243,178,74,0.10)" if pr.is_core
+                else "rgba(255,255,255,0.035)" if k % 2 == 0 else "rgba(0,0,0,0)")
+        shapes.append(dict(type="rect", xref="paper", x0=0, x1=right, y0=float(pr.z[2]), y1=float(pr.z[0]), fillcolor=fill,
+                           line=dict(width=0), layer="below"))
+        shapes.append(dict(type="line", xref="paper", x0=0, x1=right, y0=float(pr.z[0]), y1=float(pr.z[0]),
+                           line=dict(color=C["border"], width=1)))
+    # labels: one per ply when there is room (≥ 3 % of the height), otherwise one per run of thin plies
+    span = (zmax - zmin) or 1.0
+    run = []
+
+    def flush():
+        if run:
+            a_, b_ = run[0], run[-1]
+            hit = gov is not None and any(q.index == gov.index for q in run)
+            txt = f"plies {a_.index + 1}–{b_.index + 1}" if len(run) > 1 else f"{a_.index + 1} · {a_.angle:g}°"
+            ann.append(dict(xref="paper", x=right + 0.01, y=float((a_.z[0] + b_.z[2]) / 2), xanchor="left", showarrow=False,
+                            text=txt + (f" ◀ FPF ply {gov.index + 1}" if hit else ""), font=dict(size=10, color=C["bad"] if hit else C["muted"])))
+            run.clear()
+
+    for pr in r.plies:
+        crit = gov is not None and gov.index == pr.index
+        if pr.is_core or (pr.z[0] - pr.z[2]) >= 0.03 * span:
+            flush()
+            ann.append(dict(xref="paper", x=right + 0.01, y=float(pr.z[1]), xanchor="left", showarrow=False,
+                            text=f"{pr.index + 1} · {'core' if pr.is_core else f'{pr.angle:g}°'}" + (" ◀ FPF" if crit else ""),
+                            font=dict(size=10, color=C["bad"] if crit else C["muted"])))
+        else:
+            run.append(pr)
+    flush()
+    lay = layout(title, None, "z (mm)", legend=hygro, shapes=shapes, annotations=ann,
+                 yaxis=dict(range=[zmin - zp, zmax + zp], zeroline=False), margin=dict(r=20))
+    lay.update(lay_axes)
+    if hygro:
+        lay["legend"] = dict(orientation="h", x=right, xanchor="right", y=1.0, yanchor="bottom", bgcolor="rgba(0,0,0,0)")
+        lay["margin"] = {**lay["margin"], "t": 62}
+    lay["hovermode"] = "closest"
+    return dict(data=data, layout=lay)
+
+
+PROFILE_NOTE = ("Strain in laminate axes is linear through the thickness (ε0 + z·κ); ply stresses, and strains in each ply's "
+                "material axes, jump at every ply interface. With ΔT or ΔM, dashed lines show the mechanical part only; the "
+                "difference to the total is the residual part from the plies' constrained thermal and moisture expansion. "
+                "Shaded bands: plies (orange: core, red: the ply that fails first, FPF); hover for values.")
 
 
 class AnalysisPage(Page):
@@ -69,12 +162,15 @@ class AnalysisPage(Page):
         self.add(self.summary)
         # response
         self.tResp = Table()
-        self.pResp = PlotView(380)
+        self.respAxes = Combo([("xy", "Laminate axes (x-y)"), ("12", "Material axes (1-2)")], "xy")
+        self.respAxes.picked.connect(lambda _v: self.schedule())
+        self.pResp = PlotView(460)
+        self.pRespS = PlotView(460)
         # stresses
         self.axes = Combo([("12", "Material axes (1-2)"), ("xy", "Laminate axes (x-y)")], "12")
         self.axes.picked.connect(lambda _v: self.schedule())
         self.tStress = Table()
-        self.pStress = PlotView(420)
+        self.pStress = PlotView(460)
         # fpf
         self.tFPF = Table()
         # pfa
@@ -96,7 +192,7 @@ class AnalysisPage(Page):
         self.cprop.picked.connect(lambda _v: self.schedule())
         self.pCarpet = PlotView(420)
         self.tabs = tabs(
-            (vbox(self.tResp, self.pResp), "Response"),
+            (vbox(self.tResp, Row(self.respAxes), note(PROFILE_NOTE), self.pResp, self.pRespS), "Response"),
             (vbox(Row(self.axes, button("Export ply stresses CSV", self.export_stress)), self.tStress, self.pStress), "Ply stresses & strains"),
             (vbox(note("Strength ratio SF: the mechanical load can be multiplied by SF before the ply fails (FI = 1/SF). "
                        "Checked at the top, middle and bottom of each ply."), self.tFPF), "First-ply failure"),
@@ -136,27 +232,27 @@ class AnalysisPage(Page):
             self.tResp.set_rows([[names[i], fmt(mech[i] * (1e6 if i < 3 else 1)), fmt(therm[i] * (1e6 if i < 3 else 1)),
                                   fmt(moist[i] * (1e6 if i < 3 else 1)), fmt(tot[i] * (1e6 if i < 3 else 1))] for i in range(6)],
                                 ["Mid-plane (strains in µε)", "Mechanical", "Thermal", "Moisture", "Total"])
-            z, ex, ey, gxy = [], [], [], []
-            for pr in r.plies:
-                for k in (0, 2):
-                    z.append(pr.z[k]); ex.append(pr.strainG[k, 0] * 1e6); ey.append(pr.strainG[k, 1] * 1e6); gxy.append(pr.strainG[k, 2] * 1e6)
-            zi = sorted({float(pr.z[0]) for pr in r.plies} | {float(pr.z[2]) for pr in r.plies})
-            self.pResp.show_fig(thickness_fig("Strain through the thickness (global x-y)", "strain (µε)", z, [(ex, "εx"), (ey, "εy"), (gxy, "γxy")], zi))
+            ax = self.respAxes.id()
+            where = "laminate axes x-y" if ax == "xy" else "material axes 1-2 of each ply"
+            self.pResp.show_fig(profile_fig(L, r, "strain", ax, f"Strain through the thickness ({where})", g))
+            self.pRespS.show_fig(profile_fig(L, r, "stress", ax, f"Ply stress through the thickness ({where})", g))
         elif tab == 1:
             xy = self.axes.id() == "xy"
-            rows, z, s1, s2, s3 = [], [], [], [], []
+            rows = []
             lbl = ("σx", "σy", "τxy", "εx", "εy", "γxy") if xy else ("σ1", "σ2", "τ12", "ε1", "ε2", "γ12")
-            for pr in r.plies:
-                S = pr.stressG if xy else pr.stress12
-                E = pr.strainG if xy else pr.strain12
+            Sall = np.array([pr.stressG if xy else pr.stress12 for pr in r.plies])
+            Eall = np.array([pr.strainG if xy else pr.strain12 for pr in r.plies])
+            tol = lambda A: 1e-9 * (np.abs(A).max(axis=(0, 1)) + 1e-300)  # noqa: E731  per component
+            Sall = np.where(np.abs(Sall) < tol(Sall), 0.0, Sall)
+            Eall = np.where(np.abs(Eall) < tol(Eall), 0.0, Eall)
+            for pr, S, E in zip(r.plies, Sall, Eall):
+                pr_z = np.where(np.abs(pr.z) < 1e-9 * L.h, 0.0, pr.z)
                 for k, w in enumerate(("top", "mid", "bot")):
-                    rows.append([f"{pr.index + 1}", f"{pr.angle:g}", w, fmt(pr.z[k], 4)] + [fmt(v, 4) for v in S[k]] + [fmt(v * 1e6, 4) for v in E[k]])
-                for k in (0, 2):
-                    z.append(pr.z[k]); s1.append(S[k, 0]); s2.append(S[k, 1]); s3.append(S[k, 2])
+                    rows.append([f"{pr.index + 1}", f"{pr.angle:g}", w, fmt(pr_z[k], 4)] + [fmt(v, 4) for v in S[k]] + [fmt(v * 1e6, 4) for v in E[k]])
             self.stress_rows = ([("Ply", "Angle", "Pos", "z mm") + tuple(f"{l} [MPa]" for l in lbl[:3]) + tuple(f"{l} [µε]" for l in lbl[3:])], rows)
             self.tStress.set_rows(rows, list(self.stress_rows[0][0]))
-            zi = sorted({float(pr.z[0]) for pr in r.plies} | {float(pr.z[2]) for pr in r.plies})
-            self.pStress.show_fig(thickness_fig("Ply stresses through the thickness", "stress (MPa)", z, [(s1, lbl[0]), (s2, lbl[1]), (s3, lbl[2])], zi))
+            where = "laminate axes x-y" if xy else "material axes 1-2 of each ply"
+            self.pStress.show_fig(profile_fig(L, r, "stress", "xy" if xy else "12", f"Ply stress through the thickness ({where})", g))
         elif tab == 2:
             rows = []
             for pf in fpf.plies:

@@ -60,6 +60,27 @@ for _g, pages in NAV:
                     page._do_refresh()
                     if page.error.isVisible():
                         errors.append(f"analysis tab {i}: {page.error.text()}")
+                # through-thickness profiles: both axes systems, with and without a thermal load, plus a sandwich section
+                from compstudio.core.clt import LoadCase as _LC, solve_response as _sr
+                from compstudio.ui.pages.analysis import profile_fig as _pf
+                from compstudio import project as _prj
+                page.tabs.setCurrentIndex(0)
+                for ax in ("xy", "12"):
+                    for dT in (0.0, -100.0):
+                        page.respAxes.set(ax); page.dT.set(dT)
+                        page._do_refresh()
+                        if page.error.isVisible():
+                            errors.append(f"analysis profiles {ax} dT={dT}: {page.error.text()}")
+                page.dT.set(0.0)
+                sw = (page.store.p.get("sandwiches") or [None])[0]
+                if sw:
+                    Ls = _prj.sandwich(page.store.p, sw["id"])[1].full
+                    rs = _sr(Ls, _LC(N=(100, 0, 0), M=(10, 0, 0), dT=-80))
+                    for kind in ("strain", "stress"):
+                        for ax in ("xy", "12"):
+                            fig = _pf(Ls, rs, kind, ax, "t")
+                            if len(fig["data"]) != 8 or not any("core" in a_["text"] for a_ in fig["layout"]["annotations"]):
+                                errors.append(f"sandwich profile {kind}/{ax}: unexpected figure")
                 page.tabs.setCurrentIndex(4)
             if key == "bodies":
                 page.tabs.setCurrentIndex(1)
