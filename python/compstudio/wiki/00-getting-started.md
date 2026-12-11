@@ -10,7 +10,7 @@ Composite Studio is a desktop design suite for composite laminates and sandwich 
 3. **Laminate builder**: type a layup code (`[0/±45/90]s`) or edit the ply table. Drag a ply by its number (⠿) on the left to move it in the stack. ABD, engineering constants and classification update live.
 4. **Laminate analysis**: apply N, M, ΔT, ΔM; read ply stresses, first-ply failure (8 criteria), progressive failure, envelopes and design charts.
 5. **3D failure bodies**: ply failure surfaces in (σ1, σ2, τ12) and laminate first-ply failure bodies in any three force/moment resultants.
-6. **Structures**: plate (buckling / deflection / vibration, with 3D mode shapes), beam & column, sandwich panel, tube.
+6. **Structures**: plate (buckling / deflection / vibration, with 3D mode shapes), beam & column, sandwich panel, tube, and the **shell** page (finite elements) for curved surfaces and imported meshes.
 7. **Joints**: open hole, bolted joint, bonded joint.
 8. **Formula Student**: zone-by-zone SES equivalency against baseline steel tubes, several sandwich panels and panel heights per SES zone with a pass / fail for the theory and for every tested panel, **test correlation** of measured 3-point bend and perimeter shear stiffness, failure load and energy against theory, fitted through the skin thickness, with knock-downs, inserts and a minimum-mass optimiser.
 

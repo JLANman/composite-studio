@@ -272,6 +272,80 @@ for _g, pages in NAV:
                     errors.append("tube: ply slider enabled for the deflection")
                 _sl.setValue(0)
                 page.view.set("3d"); page.p.set(0); page.p.value.emit(0.0); page._do_refresh()
+            if key == "shell":
+                # every shape and element type, every quantity in 3D and unfolded 2D, a sandwich, an imported mesh
+                import tempfile as _tf
+                if page.r is None or page.error.isVisible():
+                    errors.append(f"shell: first solve {page.error.text()}")
+                for _sh in ("flat", "cyl", "cone", "dome"):
+                    for _et in ("quad", "tri"):
+                        page.shape.set(_sh); page.etype.set(_et)
+                        if _sh == "dome":
+                            page.Ry.set(-600); page.Ry.value.emit(-600.0)
+                        page._do_refresh()  # rebuilds the support rows for this shape's edges; pin the two ends
+                        for _nm, _cb in page._sup_rows.items():
+                            _cb.set("pinned" if _nm in ("Edge x = 0", "Edge x = L", "End x = 0", "End x = L") else "free")
+                        page._do_refresh()
+                        if page.error.isVisible() or page.r is None:
+                            errors.append(f"shell {_sh}/{_et}: {page.error.text()}")
+                page.shape.set("cyl"); page.etype.set("quad"); page._do_refresh()
+                for _v in ("3d", "2d"):
+                    page.view.set(_v)
+                    for _q in [page.qty.itemData(i) for i in range(page.qty.count())]:
+                        page.qty.set(_q)
+                        for _pi in range(page.ply.count()):
+                            page.ply.setCurrentIndex(_pi); page._field_view()
+                        if page.error.isVisible():
+                            errors.append(f"shell {_v}/{_q}: {page.error.text()}")
+                page.view.set("3d"); page.axes.setChecked(True); page.qty.set("SF")
+                page.ply_slider.slider.setValue(1)
+                if page.ply.currentIndex() != 1 or not page.ply_slider.slider.isEnabled():
+                    errors.append("shell: ply slider")
+                page.qty.set("umag")
+                if page.ply_slider.slider.isEnabled():
+                    errors.append("shell: ply slider enabled for the deflection")
+                # sandwich panels (default) and solid laminates: core shear SF tile, core plies in the ply list
+                def _tile_names():
+                    from PySide6.QtWidgets import QLabel as _QL
+                    return [page.tiles.g.itemAt(i).widget().findChildren(_QL)[0].text() for i in range(page.tiles.g.count())]
+                page.kind.set("sw"); page._do_refresh()
+                if page.error.isVisible() or "Core shear SF" not in _tile_names():
+                    errors.append(f"shell sandwich: {page.error.text()} {_tile_names()}")
+                for _q in ("SF", "SFc", "tau"):
+                    page.qty.set(_q); page._field_view()
+                    _labels = [page.ply.itemText(i) for i in range(page.ply.count())]
+                    if (_q != "SFc") and not any(": core " in t for t in _labels):
+                        errors.append(f"shell sandwich: no core in the ply list for {_q}")
+                    for _pi in range(page.ply.count()):
+                        page.ply.setCurrentIndex(_pi); page._field_view()
+                page.qty.set("s1"); page._field_view()
+                if any(": core " in page.ply.itemText(i) for i in range(page.ply.count())):
+                    errors.append("shell sandwich: core listed for σ1")
+                page.kind.set("lam"); page._do_refresh()
+                if page.error.isVisible() or "Core shear SF" in _tile_names():
+                    errors.append(f"shell laminate: {page.error.text()}")
+                page.kind.set("sw"); page._do_refresh()
+                # an imported OBJ (quads) clamped along x = 0 by a support region
+                from compstudio.core import shell as _S
+                _q = _S.surface_mesh("cyl", 300, R=150, arc=90, size=15)
+                _d = _tf.mkdtemp(); _f = os.path.join(_d, "panel.obj")
+                with open(_f, "w") as _fh:
+                    _fh.write("".join(f"v {a} {b} {c}\n" for a, b, c in _q.nodes) + "".join("f " + " ".join(str(i + 1) for i in e) + "\n" for e in _q.elems))
+                page._mesh_path = _f; page.source.set("mesh")
+                page.boxes[0][0].set("clamped"); page.boxes[0][1].set("X"); page.boxes[0][2].set(0); page.boxes[0][3].set(0)
+                page._do_refresh()
+                if page.error.isVisible() or page.r is None or "panel.obj" not in page.minfo.text():
+                    errors.append(f"shell import: {page.error.text()} {page.minfo.text()}")
+                page.subdiv.set("1"); page._do_refresh()
+                if page.error.isVisible() or page.r["n_elems"] != 4 * len(_q.elems):
+                    errors.append(f"shell subdivide: {page.error.text()}")
+                page.view.set("2d"); page._field_view()
+                if page.view.id() != "3d":
+                    errors.append("shell: unfolded view allowed for an imported mesh")
+                page.boxes[0][0].set("off"); page._do_refresh()
+                if "not held" not in page.error.text() and "No supports" not in page.error.text():
+                    errors.append(f"shell: no error for an unsupported mesh ({page.error.text()})")
+                page.subdiv.set("0"); page.source.set("param"); page._do_refresh()
             if key == "fs_zones":
                 page.zt.selectRow(2)
                 page.add_layup()

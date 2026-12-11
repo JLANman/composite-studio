@@ -901,3 +901,153 @@ def test_tube_column_external_pressure_and_field():
     G = 70000 / 2.6
     assert f["uth"][-1, 5] == pytest.approx(1e5 / (2 * math.pi * R * R * t * G) * 500, rel=1e-6)
     assert f["SF"].shape == (37,) and f["s1"].shape == (4, 37) and f["umag"].shape == (11, 37)
+
+
+# ------------------------------------------------------------------ shell finite elements
+def _iso_lam(E=70000.0, nu=0.3, t=4.0):
+    from compstudio.core.clt import Lamina
+    G = E / (2 * (1 + nu))
+    return build_laminate([(Lamina("iso", "Iso", False, E, E, G, nu, G, G, t, 2.7, 300, 300, 300, 300, 170, 170), 0.0)])
+
+
+def test_shell_plate_navier_and_cantilever():
+    from compstudio.core import shell as S
+    a, t, q, E, nu = 400.0, 4.0, 0.01, 70000.0, 0.3
+    L = _iso_lam(E, nu, t)
+    ref = 0.00406235 * q * a ** 4 / (E * t ** 3 / (12 * (1 - nu ** 2)))
+    for tri in (False, True):
+        m = S.surface_mesh("flat", a, a, size=12.5, tri=tri)
+        r = S.solve_shell(m, L, [(g, "pinned") for k, g in m.groups.items() if k.startswith("Edge")], S.ShellLoads(p=q))
+        assert abs(r["umax"] / ref - 1) < 0.006
+    # cantilever strip with transverse shear, and a very thin one (no shear locking)
+    for t, P in ((6.0, 100.0), (0.5, 1.0)):
+        L = _iso_lam(E, 0.0, t)
+        b, Lb = 30.0, 300.0
+        ref = P * Lb ** 3 / (3 * E * b * t ** 3 / 12) + P * Lb / (5 / 6 * E / 2 * b * t)
+        for tri in (False, True):
+            m = S.surface_mesh("flat", Lb, b, size=5 if t > 1 else 10, tri=tri)
+            tip = m.groups["Edge x = L"]
+            mid = int(tip[np.argmin(np.abs(m.nodes[tip, 1] - b / 2))])
+            r = S.solve_shell(m, L, [(m.groups["Edge x = 0"], "clamped")], S.ShellLoads(F=(0, 0, -P), at=mid))
+            assert abs(r["stiff"]["defl"] / ref - 1) < 0.002  # along F and abs(r["stiff"]["k"] - P / ref) / (P / ref) < 0.002
+
+
+def test_shell_cylinder_pressure_and_reference_direction():
+    from compstudio.core import shell as S
+    from compstudio.core.clt import Lamina
+    L = _iso_lam(t=2.0)
+    R, Lc = 100.0, 300.0
+    for tri in (False, True):
+        m = S.surface_mesh("cyl", Lc, R=R, arc=360, size=8, tri=tri)
+        e0, X = m.groups["End x = 0"], m.nodes
+        top, bot, side = e0[np.argmax(X[e0, 2])], e0[np.argmin(X[e0, 2])], e0[np.argmax(X[e0, 1])]
+        r = S.solve_shell(m, L, [(e0, "x"), ([top, bot], "y"), ([side], "z")], S.ShellLoads(p=1.0))
+        mid = np.abs(X[:, 0] - X[np.argmin(np.abs(X[:, 0] - Lc / 2)), 0]) < 1e-9
+        assert np.allclose(r["un"][mid], R * R * L.abd[1, 1], rtol=0.003)
+        assert np.all(r["normal"][:, 1] * X[m.elems[:, 0], 1] >= -1e-9)  # outward normals
+    # 90° plies with the 0° reference along Y = 0° plies along X (= the cylinder's own length direction)
+    ud = Lamina("cf", "UD", False, 130000, 9000, 5000, 0.3, 5000, 3500, 0.25, 1.55, 2000, 1200, 50, 200, 80, 60)
+    m = S.surface_mesh("cyl", 300, R=150, arc=90, size=15)
+    sup, lo = [(m.groups["End x = 0"], "clamped")], S.ShellLoads(F=(0, 0, -200), at=m.centre)
+    a = S.solve_shell(m, build_laminate([(ud, 0)] * 8), sup, lo)
+    b = S.solve_shell(m, build_laminate([(ud, 90)] * 8), sup, lo, ref=(0, 1, 0))
+    assert a["stiff"]["defl"] == pytest.approx(b["stiff"]["defl"], rel=1e-9)
+    assert np.nanmin(a["SF"]) == pytest.approx(np.nanmin(b["SF"]), rel=1e-9)
+
+
+def q_area(mesh):
+    from compstudio.core.shell import node_areas
+    return node_areas(mesh).sum()
+
+
+def test_shell_sandwich_shear_and_thermal():
+    from compstudio.core import shell as S
+    from compstudio.core.clt import Lamina, LoadCase, solve_response
+    E, nu = 70000.0, 0.3
+    face = Lamina("f", "Face", False, E, E, E / 2.6, nu, E / 2.6, E / 2.6, 0.5, 2.7, 300, 300, 300, 300, 170, 170)
+    core = Lamina("c", "Core", True, 1.0, 1.0, 0.4, 0.3, 50.0, 30.0, 20.0, 0.05, 1e9, 1e9, 1e9, 1e9, 1e9, 1e9, src=dict(FsL=1.0, FsW=0.6))
+    L = build_laminate([(face, 0), (core, 0), (face, 0)])
+    Hs, g = S.shear_section(L)
+    d, c = 20.5, 20.0
+    assert Hs[0, 0] == pytest.approx(50 * d * d / c, rel=0.002) and Hs[1, 1] == pytest.approx(30 * d * d / c, rel=0.002)
+    assert g[1, 0] == pytest.approx(1 / d, rel=0.002)  # core shear stress = Q / d
+    assert _iso_lam(t=4.0).As[0, 0] == pytest.approx(S.shear_section(_iso_lam(t=4.0))[0][1, 1], rel=1e-3)  # 5/6 G h
+    # 3-point bend of a sandwich strip: bending + core shear
+    Lb, b, P = 400.0, 50.0, 1000.0
+    ref = P * Lb ** 3 / (48 * b / L.abd[3, 3]) + P * Lb / (4 * b * Hs[0, 0])
+    m = S.surface_mesh("flat", Lb, b, size=5)
+    X = m.nodes
+    c0, c1 = np.where((X[:, 0] == 0) & (X[:, 1] == 0))[0], np.where((X[:, 0] == 0) & (X[:, 1] == b))[0]
+    sup = [(m.groups["Edge x = 0"], "z"), (m.groups["Edge x = L"], "z"), (c0, "x"), (c0, "y"), (c1, "y")]
+    r = S.solve_shell(m, L, sup, S.ShellLoads(F=(0, 0, -P), at=m.centre))
+    assert -r["u"][np.abs(X[:, 0] - Lb / 2) < 1e-9, 2].mean() == pytest.approx(ref, rel=0.01)
+    cen = X[m.elems].mean(1)
+    assert r["tau"][1][(cen[:, 0] > 80) & (cen[:, 0] < 120)].mean() == pytest.approx(P / 2 / (b * d), rel=0.01)
+    band = (cen[:, 0] > 80) & (cen[:, 0] < 120)
+    assert r["SF_core"][band].mean() == pytest.approx(1.0 / (P / 2 / (b * d)), rel=0.01)  # τ along the ribbon vs FsL
+    assert np.all(r["core_gov"] == 1) and np.allclose(r["SF_ply"][1], r["SF_core"])
+    r90 = S.solve_shell(m, build_laminate([(face, 0), (core, 90), (face, 0)]), sup, S.ShellLoads(F=(0, 0, -P), at=m.centre))
+    assert r90["SF_core"][band].mean() == pytest.approx(0.6 / r90["tau"][1][band].mean(), rel=0.01)  # ribbon across: FsW
+    # a sandwich panel of the project (faces + core from the Sandwich panels page)
+    p = prj.default_project()
+    sw = prj.sandwich(p, p["sandwiches"][0]["id"])[1]
+    q = S.surface_mesh("cyl", 400, R=300, arc=60, size=20)
+    rs = S.solve_shell(q, sw.full, [(q.groups["End x = 0"], "pinned"), (q.groups["End x = L"], "pinned")],
+                       S.ShellLoads(F=(0, 0, -2000), at=q.centre, pad=25))
+    assert rs["stiff"]["k"] > 0 and np.isfinite(rs["SF_core"]).all() and rs["mass"] == pytest.approx(q_area(q) * 1e-6 * sw.areal_mass, rel=1e-9)
+    assert np.allclose(r["reaction"] + r["applied"], 0, atol=1e-6)
+    # free unsymmetric [0/90] plate cooled: CLT curvature and residual stress
+    ud = Lamina("cf", "UD", False, 130000, 9000, 5000, 0.3, 5000, 3500, 0.25, 1.55, 2000, 1200, 50, 200, 80, 60, a1=-0.5e-6, a2=30e-6)
+    L2 = build_laminate([(ud, 0)] * 4 + [(ud, 90)] * 4)
+    m = S.surface_mesh("flat", 100, 100, size=10)
+    r = S.solve_shell(m, L2, [([m.centre], "clamped")], S.ShellLoads(dT=-100))
+    cl = solve_response(L2, LoadCase(dT=-100))
+    assert np.allclose(r["eps"][:, 3:], cl.kappa, atol=1e-9) and np.allclose(r["eps"][:, :3], cl.eps0, atol=1e-9)
+    assert np.allclose(r["s1"][0], cl.plies[0].stress12[1][0], rtol=1e-6)
+
+
+def test_shell_mesh_import_formats(tmp_path):
+    import struct
+    from compstudio.core import shell as S
+    m = S.surface_mesh("cyl", 200, R=100, arc=90, size=20, tri=True)
+    q = S.surface_mesh("cyl", 200, R=100, arc=90, size=20)
+    X, E = m.nodes, m.elems[:, :3]
+    (tmp_path / "a.stl").write_text("solid s\n" + "".join(
+        " facet normal 0 0 0\n  outer loop\n" + "".join(f"   vertex {X[i, 0] / 1000} {X[i, 1] / 1000} {X[i, 2] / 1000}\n" for i in (t[::-1] if k == 3 else t))
+        + "  endloop\n endfacet\n" for k, t in enumerate(E)) + "endsolid s\n")
+    with open(tmp_path / "b.stl", "wb") as f:
+        f.write(b"\0" * 80 + struct.pack("<I", len(E)))
+        for t in E:
+            f.write(struct.pack("<3f", 0, 0, 0) + b"".join(struct.pack("<3f", *X[i]) for i in t) + b"\0\0")
+    (tmp_path / "c.obj").write_text("".join(f"v {a} {b} {c}\n" for a, b, c in q.nodes) + "".join("f " + " ".join(f"{i + 1}//1" for i in e) + "\n" for e in q.elems))
+    (tmp_path / "d.inp").write_text("*NODE\n" + "".join(f"{i + 7}, {a}, {b}, {c}\n" for i, (a, b, c) in enumerate(q.nodes)) + "*ELEMENT, TYPE=S4R, ELSET=A\n"
+                                    + "".join(f"{k + 1}, " + ", ".join(str(i + 7) for i in e) + "\n" for k, e in enumerate(q.elems)) + "*ELEMENT, TYPE=B31\n99, 7, 8\n")
+    (tmp_path / "e.msh").write_text(
+        "$MeshFormat\n4.1 0 8\n$EndMeshFormat\n$Nodes\n1 %d 1 %d\n2 1 0 %d\n" % (len(X), len(X), len(X)) + "".join(f"{i + 1}\n" for i in range(len(X)))
+        + "".join(f"{a} {b} {c}\n" for a, b, c in X) + "$EndNodes\n$Elements\n2 %d 1 %d\n1 1 1 1\n%d 1\n2 1 2 %d\n" % (len(E) + 1, len(E) + 1, len(E) + 1, len(E))
+        + "".join(f"{k + 1} " + " ".join(str(i + 1) for i in t) + "\n" for k, t in enumerate(E)) + "$EndElements\n")
+    L = _iso_lam(t=2.0)
+
+    def defl(mesh):
+        at = int(np.argmin(np.linalg.norm(mesh.nodes - X[m.centre], axis=1)))
+        sup = [(np.where(np.abs(mesh.nodes[:, 0]) < 1e-6)[0], "clamped")]
+        return S.solve_shell(mesh, L, sup, S.ShellLoads(F=(0, 0, -100), at=at), ref=(1, 0, 0))["stiff"]["defl"]
+
+    d_tri, d_quad = defl(m), defl(q)
+    st = S.read_mesh(tmp_path / "a.stl", scale=1000)
+    assert st.flipped == 1 and len(st.nodes) == len(X) and defl(st) == pytest.approx(d_tri, rel=1e-6)
+    assert defl(S.read_mesh(tmp_path / "b.stl")) == pytest.approx(d_tri, rel=1e-5)
+    assert defl(S.read_mesh(tmp_path / "e.msh")) == pytest.approx(d_tri, rel=1e-9)
+    for f in ("c.obj", "d.inp"):
+        mm = S.read_mesh(tmp_path / f)
+        assert (~mm.tri).all() and defl(mm) == pytest.approx(d_quad, rel=1e-9)
+    sub = S.read_mesh(tmp_path / "d.inp", subdivide=1)
+    assert len(sub.elems) == 4 * len(q.elems) and len(sub.groups["Free edges (all)"]) == 2 * len(q.groups["Free edges (all)"])
+    # unsupported and under-supported structures are reported, not solved
+    with pytest.raises(ValueError, match="No supports"):
+        S.solve_shell(q, L, [], S.ShellLoads(F=(0, 0, -1), at=q.centre))
+    with pytest.raises(ValueError, match="not held"):
+        S.solve_shell(q, L, [(q.groups["End x = 0"], "z")], S.ShellLoads(F=(0, 0, -1), at=q.centre))
+    (tmp_path / "x.step").write_text("")
+    with pytest.raises(ValueError, match="Unknown mesh format"):
+        S.read_mesh(tmp_path / "x.step")

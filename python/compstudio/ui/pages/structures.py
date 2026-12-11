@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import html
 import math
 
 import numpy as np
@@ -451,7 +452,7 @@ class TubePage(Page):
                         ("Euler load P_E", col["PE"], "N"), ("Shell axial Pcr", b["PcrAxial"], "N"), ("Bending Mcr", b["McrBend"], "N·mm"),
                         ("Torsion Tcr", b["Tcr"], "N·mm"), ("Ext. pressure pcr", b["pcr"], "MPa"), ("Wall t · R/t", f"{r['t']:.3g} · {self.R.get() / r['t']:.3g}", "mm"),
                         ("γ axial", b["gammaA"]), ("Mass", r["mass_per_m"], "kg/m")])
-        self.warn.setText("" if not r["warnings"] else f"<span style='color:{C['bad']}'>⚠ " + " · ".join(r["warnings"]) + "</span>")
+        self.warn.setText("" if not r["warnings"] else f"<span style='color:{C['bad']}'>⚠ " + html.escape(" · ".join(r["warnings"])) + "</span>")
         items = [(str(pl.index), f"Ply {pl.index + 1}: {pl.angle:g}° {pl.lam.name[:18]}") for pl in L.plies if not pl.lam.is_core]
         items = [("all", "All plies (governing / largest)")] + items
         self.ply.sync(items, self.ply.id() if self.ply.id() in [k for k, _l in items] else "all")
